@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -219,7 +221,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var payload workloadRequest
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&payload); err != nil {
 		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
 		return
 	}
@@ -231,12 +233,122 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 
 	subject, err := s.workloadSubject(r.Context(), id, namespace, payload, r.Header.Get("X-User-Name"))
 	if err != nil {
+		if payload.PayloadVersion != 0 || len(payload.Payloads) > 0 {
+			writeCodedError(w, http.StatusBadRequest, "payload_invalid", err.Error())
+			return
+		}
 		s.writeError(w, 400, err.Error())
 		return
 	}
 	if err := s.guardianGate(r.Context(), r, subject, payload.ValidationRunID); err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":"%v"}`, err), http.StatusPreconditionFailed)
 		return
+	}
+
+	var payloadVolumes []corev1.Volume
+	var payloadMounts []corev1.VolumeMount
+	var s3Containers []corev1.Container
+	var localPayloadData map[string][]byte
+	payloadSuffix := ""
+	localPayloadCM := ""
+	if len(payload.Payloads) > 0 {
+		payloadSuffix = strings.ToLower(rand.Text())
+		cluster := s.storedCluster(id)
+		if cluster == nil {
+			s.writeError(w, http.StatusBadRequest, "test payloads require a configured Kubernetes cluster")
+			return
+		}
+		runner, _ := payload.Spec["runner"].(map[string]interface{})
+		account, _ := runner["serviceAccountName"].(string)
+		entries, err := normalizeTestPayloads(workloadRequest{PayloadVersion: payload.PayloadVersion, Payloads: payload.Payloads})
+		if err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		localPayloadData, err = resolveLocalTestPayloads(workspaceID, entries)
+		if err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		approvedDigests, _ := subject.Payload["localPayloadDigests"].(map[string]string)
+		if !maps.Equal(approvedDigests, localPayloadDigests(localPayloadData)) {
+			writeCodedError(w, http.StatusConflict, "payload_changed", "test payload content changed during validation")
+			return
+		}
+		if len(localPayloadData) > 0 {
+			localPayloadCM = "stratos-payload-" + payloadSuffix
+			volume, mounts := localPayloadMount(localPayloadCM, entries)
+			payloadVolumes = append(payloadVolumes, volume)
+			payloadMounts = append(payloadMounts, mounts...)
+		}
+		var s3Sources []normalizedTestPayload
+		for _, entry := range entries {
+			if entry.Source.Type == "s3" {
+				s3Sources = append(s3Sources, entry)
+			}
+		}
+		if len(s3Sources) > 0 {
+			if isMock {
+				writeCodedError(w, http.StatusBadRequest, "s3_unavailable", "S3 payloads require a real Kubernetes cluster")
+				return
+			}
+			image, _, status, err := s.prepareS3Payloads(r.Context(), client.Clientset, cluster, namespace, account, s3Sources)
+			if err != nil {
+				writeS3PayloadFailure(w, status, err)
+				return
+			}
+			volume, mounts, containers := s3PayloadMounts(image, s3Sources)
+			payloadVolumes = append(payloadVolumes, volume)
+			payloadMounts = append(payloadMounts, mounts...)
+			s3Containers = containers
+		}
+		if resourceKind == "testrun" {
+			if err := appendTestRunPayloadMounts(payload.Spec, payloadVolumes, payloadMounts, s3Containers); err != nil {
+				s.writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+	}
+
+	launched := false
+	var createdMaps []*corev1.ConfigMap
+	if payloadSuffix != "" && !isMock {
+		defer func() {
+			if launched || len(createdMaps) == 0 {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+			defer cancel()
+			cmClient := client.Clientset.CoreV1().ConfigMaps(namespace)
+			for _, cm := range createdMaps {
+				if err := cmClient.Delete(ctx, cm.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &cm.UID}}); err != nil && !apierrors.IsNotFound(err) {
+					s.audit("testrun.payload.cleanup_failed", r.Header.Get("X-User-Name"), cm.Name, nil)
+				}
+			}
+		}()
+	}
+	saveConfigMap := func(cm *corev1.ConfigMap) error {
+		cmClient := client.Clientset.CoreV1().ConfigMaps(namespace)
+		if payloadSuffix == "" {
+			return applyConfigMap(r.Context(), cmClient, cm)
+		}
+		immutable := true
+		cm.Immutable = &immutable
+		created, err := cmClient.Create(r.Context(), cm, metav1.CreateOptions{})
+		if err == nil {
+			createdMaps = append(createdMaps, created)
+		}
+		return err
+	}
+	if localPayloadCM != "" && !isMock {
+		err := saveConfigMap(&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: localPayloadCM, Labels: map[string]string{"k6s": "enabled"}},
+			BinaryData: localPayloadData,
+		})
+		if err != nil {
+			writeCodedError(w, http.StatusBadGateway, "payload_setup", "could not create the test payload ConfigMap")
+			return
+		}
 	}
 
 	configMapName := "cm-" + payload.Name
@@ -258,6 +370,14 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if payloadSuffix != "" && payload.ScriptContent != "" {
+		configMapName = "stratos-script-" + payloadSuffix
+		if resourceKind == "testrun" {
+			specMap["script"] = map[string]interface{}{
+				"configMap": map[string]interface{}{"name": configMapName, "file": scriptFile},
+			}
+		}
+	}
 
 	if payload.ScriptContent != "" && !isMock {
 		cm := &corev1.ConfigMap{
@@ -273,8 +393,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			},
 		}
 
-		cmClient := client.Clientset.CoreV1().ConfigMaps(namespace)
-		if err := applyConfigMap(r.Context(), cmClient, cm); err != nil {
+		if err := saveConfigMap(cm); err != nil {
 			http.Error(w, fmt.Sprintf(`{"error":"failed to apply ConfigMap: %v"}`, err), http.StatusInternalServerError)
 			return
 		}
@@ -282,6 +401,10 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 
 	var datasetVolMounts []interface{}
 	var datasetVols []interface{}
+	datasetCMName := "dataset-" + payload.Name
+	if payloadSuffix != "" {
+		datasetCMName = "stratos-dataset-" + payloadSuffix
+	}
 
 	if len(payload.DatasetFiles) > 0 {
 		cmData := make(map[string]string)
@@ -300,7 +423,6 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			cmData[safeName] = string(content)
 		}
 
-		datasetCMName := "dataset-" + payload.Name
 		if !isMock {
 			cm := &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{
@@ -313,8 +435,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 				Data: cmData,
 			}
 
-			cmClient := client.Clientset.CoreV1().ConfigMaps(namespace)
-			if err := applyConfigMap(r.Context(), cmClient, cm); err != nil {
+			if err := saveConfigMap(cm); err != nil {
 				http.Error(w, fmt.Sprintf(`{"error":"failed to apply dataset ConfigMap: %v"}`, err), http.StatusInternalServerError)
 				return
 			}
@@ -562,8 +683,13 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
+	if len(payloadVolumes) > 0 {
+		pod := &jobSpec.Template.Spec
+		pod.Volumes = append(pod.Volumes, payloadVolumes...)
+		pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, payloadMounts...)
+		pod.InitContainers = append(pod.InitContainers, s3Containers...)
+	}
 	if len(payload.DatasetFiles) > 0 {
-		datasetCMName := "dataset-" + payload.Name
 		jobSpec.Template.Spec.Volumes = append(jobSpec.Template.Spec.Volumes, corev1.Volume{
 			Name: "dataset-volume",
 			VolumeSource: corev1.VolumeSource{
@@ -619,18 +745,29 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 				"metadata": map[string]interface{}{
 					"name":      resourceName,
 					"namespace": namespace,
-					"labels": map[string]string{
+					"labels": map[string]interface{}{
 						"k6s": "enabled",
 					},
 				},
 				"spec": specMap,
 			},
 		}
-		created, err := client.CreateK6CustomResource(r.Context(), namespace, obj)
+		var created *unstructured.Unstructured
+		var err error
+		if len(payloadVolumes) > 0 {
+			created, err = client.DynamicClient.Resource(k8s.GetK6TestRunGVR()).Namespace(namespace).Create(r.Context(), obj, metav1.CreateOptions{FieldValidation: "Strict"})
+		} else {
+			created, err = client.CreateK6CustomResource(r.Context(), namespace, obj)
+		}
 		if err != nil {
+			if len(payloadVolumes) > 0 {
+				writeCodedError(w, http.StatusBadRequest, "payload_setup", "TestRun creation failed; verify that the installed k6 Operator supports payload init containers")
+				return
+			}
 			http.Error(w, fmt.Sprintf(`{"error":"failed to create TestRun: %v"}`, err), http.StatusInternalServerError)
 			return
 		}
+		launched = true
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(created.Object)
 	case "cronjob":
@@ -676,6 +813,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, fmt.Sprintf(`{"error":"failed to update CronJob: %v"}`, updateErr), http.StatusInternalServerError)
 				return
 			}
+			launched = true
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(s.mapCronJobToUI(updatedCronJob))
 			return
@@ -686,6 +824,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf(`{"error":"failed to create CronJob: %v"}`, err), http.StatusInternalServerError)
 			return
 		}
+		launched = true
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.mapCronJobToUI(createdCronJob))
 	default:
@@ -709,8 +848,13 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			job.ResourceVersion = existingJob.ResourceVersion
 			updatedJob, updateErr := client.Clientset.BatchV1().Jobs(namespace).Update(r.Context(), job, metav1.UpdateOptions{})
 			if updateErr == nil {
+				launched = true
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(s.mapJobToUI(updatedJob))
+				return
+			}
+			if len(payloadVolumes) > 0 {
+				s.writeError(w, http.StatusConflict, "an existing Job conflicts with the requested test name")
 				return
 			}
 			_ = client.Clientset.BatchV1().Jobs(namespace).Delete(r.Context(), payload.Name, metav1.DeleteOptions{})
@@ -721,6 +865,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf(`{"error":"failed to create Job: %v"}`, err), http.StatusInternalServerError)
 			return
 		}
+		launched = true
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.mapJobToUI(createdJob))
 	}
@@ -1457,6 +1602,10 @@ func namespaceLabelSelector(clusterConfig *ClusterConfig) string {
 
 func (s *Server) handleListNamespaces(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	// Cluster administrators need the complete labeled inventory to edit the
+	// saved namespace allowlist. Regular callers still receive only namespaces
+	// they are already authorized to use.
+	discover := r.URL.Query().Get("discover") == "true" && isAdmin(r)
 
 	// If this cluster has static allowed namespaces defined, return them directly
 	var clusterConfig *ClusterConfig
@@ -1522,7 +1671,10 @@ func (s *Server) handleListNamespaces(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(names)
 
-	json.NewEncoder(w).Encode(s.filterNamespaceNames(r, id, names))
+	if !discover {
+		names = s.filterNamespaceNames(r, id, names)
+	}
+	json.NewEncoder(w).Encode(names)
 }
 
 func (s *Server) handleListServiceAccounts(w http.ResponseWriter, r *http.Request) {
@@ -1826,12 +1978,16 @@ func (s *Server) handleListPods(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isMock {
-		mockPods := []map[string]string{
-			{"name": "k6-load-test-run-initializer-pq72k", "status": "Completed"},
-			{"name": "k6-load-test-run-runner-ab12c", "status": "Running"},
-			{"name": "k6-load-test-run-runner-xy89z", "status": "Running"},
-			{"name": "k6-test-script-initializer-99fgh", "status": "Completed"},
-			{"name": "k6-test-script-runner-zxcv8", "status": "Finished"},
+		mockNS := "default"
+		if len(namespaces) > 0 && namespaces[0] != "" {
+			mockNS = namespaces[0]
+		}
+		mockPods := []map[string]interface{}{
+			{"namespace": mockNS, "name": "k6-load-test-run-initializer-pq72k", "status": "Succeeded", "labels": map[string]string{"app": "k6-runner"}, "ports": []int32{}},
+			{"namespace": mockNS, "name": "checkout-api-7d9f8b-ab12c", "status": "Running", "labels": map[string]string{"app": "checkout", "tier": "backend"}, "ports": []int32{8080}},
+			{"namespace": mockNS, "name": "checkout-api-7d9f8b-xy89z", "status": "Running", "labels": map[string]string{"app": "checkout", "tier": "backend"}, "ports": []int32{8080}},
+			{"namespace": mockNS, "name": "catalog-svc-6c4d9f-99fgh", "status": "Running", "labels": map[string]string{"app": "catalog", "tier": "backend"}, "ports": []int32{80}},
+			{"namespace": mockNS, "name": "payments-worker-5a2e1d-zxcv8", "status": "Running", "labels": map[string]string{"app": "payments", "tier": "worker"}, "ports": []int32{3000}},
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(mockPods)
@@ -1850,11 +2006,22 @@ func (s *Server) handleListPods(w http.ResponseWriter, r *http.Request) {
 
 	pods := []map[string]interface{}{}
 	for _, pod := range podList.Items {
+		seenPorts := map[int32]bool{}
+		ports := []int32{}
+		for _, c := range pod.Spec.Containers {
+			for _, p := range c.Ports {
+				if p.ContainerPort > 0 && (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) && !seenPorts[p.ContainerPort] {
+					seenPorts[p.ContainerPort] = true
+					ports = append(ports, p.ContainerPort)
+				}
+			}
+		}
 		pods = append(pods, map[string]interface{}{
 			"namespace": pod.Namespace,
 			"labels":    pod.Labels,
 			"name":      pod.Name,
 			"status":    string(pod.Status.Phase),
+			"ports":     ports,
 		})
 	}
 

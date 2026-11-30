@@ -28,14 +28,30 @@ export function validateGuidedTest(input: GuidedTest): boolean {
   if (input.auth === "bearer" && (!/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(input.secretName) || !/^[A-Za-z0-9_.-]{1,253}$/.test(input.secretKey))) return false;
   return true;
 }
-export function generateGuidedScript(input: GuidedTest, target: { cluster: string; namespace: string; run: string }): string {
+export function generateGuidedScript(input: GuidedTest, target: { cluster: string; namespace: string; run: string }, simple?: { goalEnabled: boolean }): string {
   // JSON serialization keeps URLs and request bodies as data, never JavaScript.
   const options = {
     vus: input.vus, duration: `${input.durationSeconds}s`,
-    thresholds: { http_req_duration: [`p(95)<${input.p95Ms}`], http_req_failed: [`rate<=${input.maxErrorPercent / 100}`] },
+    thresholds: simple ? (simple.goalEnabled ? { http_req_duration: [`p(95)<${input.p95Ms}`] } : undefined) : { http_req_duration: [`p(95)<${input.p95Ms}`], http_req_failed: [`rate<=${input.maxErrorPercent / 100}`] },
     tags: { cluster: target.cluster, namespace: target.namespace, test_run_id: target.run },
   };
-  return `import http from 'k6/http';\nimport { check, sleep } from 'k6';\n\nexport const options = ${JSON.stringify(options, null, 2)};\noptions.tags.test_run_id = __ENV.STRATOS_RUN_ID || options.tags.test_run_id;\n\nexport default function () {\n  const headers = { 'Content-Type': 'application/json' };\n${input.auth === "bearer" ? "  if (!__ENV.STRATOS_BEARER_TOKEN) throw new Error('Missing STRATOS_BEARER_TOKEN');\n  headers.Authorization = 'Bearer ' + __ENV.STRATOS_BEARER_TOKEN;\n" : ""}  const response = http.request(${JSON.stringify(input.method)}, ${JSON.stringify(input.url)}, ${input.method === "GET" ? "null" : JSON.stringify(input.body)}, { headers });\n  check(response, { 'HTTP status is 2xx': (r) => r.status >= 200 && r.status < 300 });\n  sleep(1);\n}\n`;
+  const summary = simple ? httpSummary(simple.goalEnabled ? `p(95)<${input.p95Ms}` : undefined) : "";
+  return `import http from 'k6/http';\nimport { check, sleep } from 'k6';\n\nexport const options = ${JSON.stringify(options, null, 2)};\noptions.tags.test_run_id = __ENV.STRATOS_RUN_ID || options.tags.test_run_id;\n\nexport default function () {\n  const headers = { 'Content-Type': 'application/json' };\n${input.auth === "bearer" ? "  if (!__ENV.STRATOS_BEARER_TOKEN) throw new Error('Missing STRATOS_BEARER_TOKEN');\n  headers.Authorization = 'Bearer ' + __ENV.STRATOS_BEARER_TOKEN;\n" : ""}  const response = http.request(${JSON.stringify(input.method)}, ${JSON.stringify(input.url)}, ${input.method === "GET" ? "null" : JSON.stringify(input.body)}, { headers });\n  check(response, { 'HTTP status is 2xx': (r) => r.status >= 200 && r.status < 300 });\n  sleep(1);\n}\n${summary}`;
+}
+export function httpSummary(threshold?: string): string {
+  return `
+export function handleSummary(data) {
+  const duration = data.metrics.http_req_duration;
+  const requests = data.metrics.http_reqs?.values.count || 0;
+  const result = {
+    requests,
+    p95: requests ? duration?.values['p(95)'] ?? null : null,
+    errors: data.metrics.http_req_failed?.values.passes ?? null,
+    passed: requests ? duration?.thresholds?.[${JSON.stringify(threshold || "")}]?.ok ?? null : null,
+  };
+  return { stdout: 'STRATOS_HTTP_RESULT ' + JSON.stringify(result) + '\\n' };
+}
+`;
 }
 export function withThresholds(script: string, thresholds: Threshold[]): string {
   const ast = parse(script, { ecmaVersion: "latest", sourceType: "module" });

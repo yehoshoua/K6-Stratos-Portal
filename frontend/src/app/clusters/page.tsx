@@ -154,7 +154,19 @@ export default function ClustersPage() {
                   </p>
                 </div>
                 <div className="space-y-1 col-span-2 border-t border-slate-905/30 pt-3">
-                  <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{t('clusterAllowedNamespaces')}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{t('clusterAllowedNamespaces')}</span>
+                    <button
+                      type="button"
+                      onClick={() => { void fetchNamespaces(cluster.id); }}
+                      disabled={namespacesChecking[cluster.id]}
+                      aria-label={t('refreshNamespaces')}
+                      title={t('refreshNamespaces')}
+                      className="inline-flex items-center justify-center rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${namespacesChecking[cluster.id] ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
                   <div className="flex flex-wrap gap-1.5 mt-1">
                     {namespacesChecking[cluster.id] ? (
                       <span className="text-xs text-slate-500">{t('checking')}</span>

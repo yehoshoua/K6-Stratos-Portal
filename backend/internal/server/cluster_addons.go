@@ -37,12 +37,20 @@ type addonAPI interface {
 // Use the same AWS identity as the registered context, not the portal's
 // unrelated default profile. Never execute an additional credential command.
 func (s *Server) addonClient(ctx context.Context, c *ClusterConfig) (*eks.Client, string, error) {
+	cfg, name, err := s.clusterAWSConfig(ctx, c)
+	if err != nil {
+		return nil, "", err
+	}
+	return eks.NewFromConfig(cfg), name, nil
+}
+
+func (s *Server) clusterAWSConfig(ctx context.Context, c *ClusterConfig) (aws.Config, string, error) {
 	name, region, profile, roleARN := c.Name, c.Region, "", ""
 	var rc *rest.Config
 	if c.AuthType == "local" || c.AuthType == "kubeconfig" || c.AuthType == "eks-assume-role" {
 		secret, err := s.config.Decrypt(c.EncryptedData)
 		if err != nil {
-			return nil, "", fmt.Errorf("read cluster credentials: %w", err)
+			return aws.Config{}, "", fmt.Errorf("read cluster credentials: %w", err)
 		}
 		switch c.AuthType {
 		case "local":
@@ -53,13 +61,13 @@ func (s *Server) addonClient(ctx context.Context, c *ClusterConfig) (*eks.Client
 			roleARN = string(secret)
 		}
 		if err != nil {
-			return nil, "", err
+			return aws.Config{}, "", err
 		}
 	}
 	if rc != nil && rc.ExecProvider != nil {
 		exec := rc.ExecProvider
 		if filepath.Base(exec.Command) != "aws" {
-			return nil, "", fmt.Errorf("add-on checks require an AWS CLI kubeconfig identity")
+			return aws.Config{}, "", fmt.Errorf("AWS checks require an AWS CLI kubeconfig identity")
 		}
 		for _, env := range exec.Env {
 			if env.Name == "AWS_PROFILE" {
@@ -87,7 +95,7 @@ func (s *Server) addonClient(ctx context.Context, c *ClusterConfig) (*eks.Client
 		region = parseRegion(c.APIServerURL)
 	}
 	if region == "" {
-		return nil, "", fmt.Errorf("cluster AWS region is missing")
+		return aws.Config{}, "", fmt.Errorf("cluster AWS region is missing")
 	}
 	opts := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(region)}
 	if profile != "" {
@@ -95,7 +103,7 @@ func (s *Server) addonClient(ctx context.Context, c *ClusterConfig) (*eks.Client
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
-		return nil, "", err
+		return aws.Config{}, "", err
 	}
 	if roleARN != "" {
 		cfg.Credentials = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), roleARN, func(o *stscreds.AssumeRoleOptions) {
@@ -104,7 +112,7 @@ func (s *Server) addonClient(ctx context.Context, c *ClusterConfig) (*eks.Client
 			}
 		}))
 	}
-	return eks.NewFromConfig(cfg), name, nil
+	return cfg, name, nil
 }
 
 func (s *Server) handleGetClusterAddons(w http.ResponseWriter, r *http.Request) {

@@ -23,6 +23,12 @@ func (s *Server) writeError(w http.ResponseWriter, statusCode int, errMsg string
 	json.NewEncoder(w).Encode(map[string]string{"error": errMsg})
 }
 
+func writeCodedError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message, "code": code})
+}
+
 // Success response helper
 func (s *Server) writeJSON(w http.ResponseWriter, statusCode int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")

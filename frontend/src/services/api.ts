@@ -211,6 +211,7 @@ export interface K8sPod {
   labels?: Record<string, string>;
   name: string;
   status: string;
+  ports?: number[];
 }
 
 export interface TestRunSummary {
@@ -221,6 +222,16 @@ export interface TestRunSummary {
   avg_req_duration_ms: number;
   cluster?: string;
   namespace?: string;
+}
+
+export interface S3TestPayloadMetadata {
+  alias: string;
+  mountPath: string;
+  size: number;
+  mediaType?: string;
+  versionId?: string;
+  etag?: string;
+  versionPolicy: "pinned" | "latest";
 }
 
 export interface TelemetryPoint {
@@ -378,8 +389,9 @@ export const api = {
     if (!res.ok) throw new Error('Failed to delete cluster');
   },
 
-  async getNamespaces(clusterId: string): Promise<string[]> {
-    const res = await apiFetch(`${BASE_URL}/k8s/clusters/${clusterId}/namespaces`, { headers: getHeaders() });
+  async getNamespaces(clusterId: string, discover = false): Promise<string[]> {
+    const query = discover ? '?discover=true' : '';
+    const res = await apiFetch(`${BASE_URL}/k8s/clusters/${clusterId}/namespaces${query}`, { headers: getHeaders() });
     if (!res.ok) throw new Error('Namespace discovery failed');
     return res.json();
   },
@@ -530,13 +542,13 @@ export const api = {
     return res.json();
   },
 
-  async listFiles(): Promise<{ filename: string; size_bytes: number; uploaded_at: string }[]> {
+  async listFiles(): Promise<{ filename: string; fileId?: string; size_bytes: number; uploaded_at: string }[]> {
     const res = await apiFetch(`${BASE_URL}/files`, { headers: getHeaders() });
     if (!res.ok) return [];
     return res.json();
   },
 
-  async uploadFile(formData: FormData): Promise<{ status: string; filename: string; path: string }> {
+  async uploadFile(formData: FormData): Promise<{ status: string; filename: string; fileId?: string; path: string }> {
     const headers = getHeaders();
     if (headers && typeof headers === 'object' && 'Content-Type' in headers) {
       delete (headers as any)['Content-Type'];
@@ -630,6 +642,24 @@ export const api = {
     return res.json();
   },
 
+  async getTestPayloadCapabilities(clusterId: string, namespace: string, signal: AbortSignal): Promise<{ enabled?: boolean; local?: boolean }> {
+    const query = new URLSearchParams({ namespace });
+    const response = await apiFetch(`${BASE_URL}/k8s/clusters/${encodeURIComponent(clusterId)}/crds/s3-payload-capability?${query}`, { signal, headers: getHeaders() });
+    return response.ok ? response.json() : {};
+  },
+
+  async checkS3TestPayloads(clusterId: string, namespace: string, body: unknown, signal: AbortSignal): Promise<S3TestPayloadMetadata[]> {
+    const query = new URLSearchParams({ namespace });
+    const response = await apiFetch(`${BASE_URL}/k8s/clusters/${encodeURIComponent(clusterId)}/crds/s3-payload-preflight?${query}`, {
+      method: "POST", signal, headers: getHeaders(), body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.error || "S3 preflight failed", { cause: result.code || (response.status === 403 ? "s3_denied" : response.status === 400 ? "s3_invalid" : "s3_failed") });
+    }
+    return response.json();
+  },
+
   async createCRD(clusterId: string, namespace = 'default', spec: any): Promise<K6CRD> {
     const res = await apiFetch(`${BASE_URL}/k8s/clusters/${clusterId}/crds?namespace=${namespace}`, {
       method: 'POST',
@@ -638,7 +668,7 @@ export const api = {
     });
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || 'Failed to create K6 CRD');
+      throw new Error(errData.error || 'Failed to create K6 CRD', { cause: errData.code });
     }
     return res.json();
   },
@@ -1202,7 +1232,7 @@ export const api = {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Failed to start Guardian validation' }));
-      throw new Error(err.error || 'Failed to start Guardian validation');
+      throw new Error(err.error || 'Failed to start Guardian validation', { cause: err.code });
     }
     return res.json();
   },

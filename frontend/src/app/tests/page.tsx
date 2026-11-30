@@ -22,6 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import SimpleRunFollow, { type FollowRun } from "@/components/SimpleRunFollow";
 import K6TestWizard from "@/components/K6TestWizard";
 import Modal from "@/components/ui/Modal";
 import { usePreferences } from "@/components/PreferencesContext";
@@ -105,6 +106,7 @@ export default function TestsWorkspacePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [resultsHref, setResultsHref] = useState("");
+  const [followRun, setFollowRun] = useState<FollowRun | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardAction, setWizardAction] = useState<"now" | "schedule">("now");
   const [selectedExecution, setSelectedExecution] =
@@ -1186,12 +1188,14 @@ export default function TestsWorkspacePage() {
         </aside>
       )}
 
+      {followRun && <SimpleRunFollow run={followRun} onClose={() => setFollowRun(null)} />}
       <K6TestWizard
         open={wizardOpen}
         advancedMode={advancedMode}
         initialAction={wizardAction}
         onClose={() => setWizardOpen(false)}
         onCreated={(created) => {
+          if (created?.follow) setFollowRun(created);
           if (created) {
             const params = new URLSearchParams({ cluster: created.clusterId, namespace: created.namespace });
             if (!created.scheduled) params.set("run", created.name);

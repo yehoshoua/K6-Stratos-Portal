@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -40,6 +41,8 @@ type Server struct {
 
 	k8sVersionCache *ttlCache[string]
 	operatorCache   *ttlCache[bool]
+
+	payloadMetadataClient func(context.Context, *ClusterConfig, string) (s3MetadataClient, error)
 }
 
 func NewServer(cfg *config.Config, db *database.DB) *Server {
@@ -307,6 +310,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// K6 CRD observability routes
 	mux.HandleFunc("GET /api/k8s/clusters/{id}/crds", s.authMiddleware(s.handleListCRDs))
 	mux.HandleFunc("POST /api/k8s/clusters/{id}/crds", s.authMiddleware(s.editorOrAdmin(s.handleCreateCRD)))
+	mux.HandleFunc("POST /api/k8s/clusters/{id}/crds/s3-payload-preflight", s.authMiddleware(s.editorOrAdmin(s.handleS3PayloadPreflight)))
+	mux.HandleFunc("GET /api/k8s/clusters/{id}/crds/s3-payload-capability", s.authMiddleware(s.editorOrAdmin(s.handleS3PayloadCapability)))
 	mux.HandleFunc("DELETE /api/k8s/clusters/{id}/crds/{name}", s.authMiddleware(s.editorOrAdmin(s.handleDeleteCRD)))
 	mux.HandleFunc("POST /api/k8s/clusters/{id}/crds/{name}/relaunch", s.authMiddleware(s.editorOrAdmin(s.handleRelaunchCRD)))
 	mux.HandleFunc("GET /api/k8s/clusters/{id}/batch-workloads", s.authMiddleware(s.handleListBatchWorkloads))

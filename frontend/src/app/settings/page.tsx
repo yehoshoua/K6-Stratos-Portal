@@ -1344,7 +1344,7 @@ export default function () {
 
     setLoadingNamespaces(true);
     try {
-      const list = await api.getNamespaces(c.id);
+      const list = await api.getNamespaces(c.id, true);
       setDiscoveredNamespaces(list || []);
       // If the cluster has no whitelisted namespaces configured yet,
       // pre-populate with the ones discovered with k6s=enabled.
@@ -1353,6 +1353,21 @@ export default function () {
       }
     } catch (err) {
       console.error('Failed to fetch cluster namespaces', err);
+    } finally {
+      setLoadingNamespaces(false);
+    }
+  };
+
+  const handleRefreshNamespaces = async () => {
+    if (!editingClusterId || loadingNamespaces) return;
+    setLoadingNamespaces(true);
+    try {
+      const list = await api.getNamespaces(editingClusterId, true);
+      setDiscoveredNamespaces(list || []);
+      showToast(t('namespacesRefreshed'), 'success');
+    } catch (err) {
+      console.error('Failed to refresh cluster namespaces', err);
+      showToast(t('clusterNamespaceError'), 'error');
     } finally {
       setLoadingNamespaces(false);
     }
@@ -2890,9 +2905,24 @@ export default function () {
 
               {/* Allowed Namespaces Whitelist */}
               <div className="space-y-2">
-                <label className="block text-xs font-semibold text-slate-400">
-                  {t('namespaceLabel')}
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-400">
+                    {t('namespaceLabel')}
+                  </label>
+                  {isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => { void handleRefreshNamespaces(); }}
+                      disabled={loadingNamespaces}
+                      aria-label={t('refreshNamespaces')}
+                      title={t('refreshNamespaces')}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingNamespaces ? 'animate-spin' : ''}`} />
+                      <span>{t('refreshNamespaces')}</span>
+                    </button>
+                  )}
+                </div>
                 <div className="bg-slate-950/60 border border-slate-800/80 rounded-2xl p-4 space-y-3">
                   <p className="text-[10px] text-slate-500 leading-relaxed">
                     {t('allNamespaces')}

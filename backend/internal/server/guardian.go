@@ -257,6 +257,10 @@ func (s *Server) handleGuardianValidate(w http.ResponseWriter, r *http.Request) 
 		}
 		subject, err = s.workloadSubject(r.Context(), body.ClusterID, body.Namespace, workload, requestedBy)
 		if err != nil {
+			if workload.PayloadVersion != 0 || len(workload.Payloads) > 0 {
+				writeCodedError(w, http.StatusBadRequest, "payload_invalid", err.Error())
+				return
+			}
 			s.writeError(w, 400, err.Error())
 			return
 		}

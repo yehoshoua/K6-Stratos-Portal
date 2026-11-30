@@ -51,3 +51,18 @@ describe("combined scenarios", () => {
     expect(combinedTestError({ ...value, latencyStart: 30 })).toBe("");
   });
 });
+
+it("uses the drawn load stages and each selected action's own pod selector and timing", () => {
+  const test: CombinedTest = { ...value, duration:60, stages:[{duration:"15s",target:3},{duration:"45s",target:1}],
+    faults:{ pod_kill:{labelKey:"app",labelValue:"cart",killStart:12},
+      network_latency:{labelKey:"tier",labelValue:"api",latencyStart:20,latencyDuration:8} } };
+  expect(combinedTestError(test)).toBe("");
+  const script = generateCombinedScript(test,context);
+  expect(script).toContain('"executor": "ramping-vus"');
+  expect(script).toContain('"duration": "15s"');
+  expect(script).toContain('"app":"cart"');
+  expect(script).toContain('"tier":"api"');
+  expect(script).toContain('"startTime": "12s"');
+  expect(script).toContain('"startTime": "20s"');
+  expect(combinedTestError({...test, faults:{network_latency:{latencyStart:55,latencyDuration:8}}})).toBe("combinedTiming");
+});

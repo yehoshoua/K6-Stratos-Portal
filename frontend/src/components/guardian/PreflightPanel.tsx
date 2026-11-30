@@ -5,6 +5,7 @@ import { ShieldCheck, ShieldAlert, ShieldX, Loader2, Bot, Gavel } from 'lucide-r
 import { api, GuardianFinding, GuardianSubjectType, GuardianVerdict } from '@/services/api';
 import { usePreferences } from '@/components/PreferencesContext';
 import Modal from '@/components/ui/Modal';
+import { testWizardErrorLabel } from '@/i18n/testWizardErrors';
 
 interface PreflightPanelProps {
   open: boolean;
@@ -113,7 +114,10 @@ export default function PreflightPanel({
           es.close();
         };
       })
-      .catch((err) => setError(err.message || t('guardianRunFailed')));
+      .catch((err) => {
+        const label = testWizardErrorLabel(err);
+        setError(label ? t(label) : err.message || t('guardianRunFailed'));
+      });
   };
 
   useEffect(() => {

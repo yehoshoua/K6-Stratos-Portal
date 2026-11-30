@@ -55,6 +55,7 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		"status":   "uploaded",
 		"filename": fileName,
 		"path":     dstPath,
+		"fileId":   payloadUploadID(workspaceID, fileName),
 	})
 }
 
@@ -84,6 +85,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		files = append(files, map[string]any{
 			"filename":    entry.Name(),
+			"fileId":      payloadUploadID(workspaceID, entry.Name()),
 			"size_bytes":  info.Size(),
 			"uploaded_at": info.ModTime(),
 		})

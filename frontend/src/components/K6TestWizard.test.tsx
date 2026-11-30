@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import K6TestWizard, { extractEnvVarsFromScript } from "./K6TestWizard";
@@ -14,9 +15,13 @@ const apiMock = vi.hoisted(() => ({
   getTemplates: vi.fn(),
   getRunDefaults: vi.fn(),
   getNamespaces: vi.fn(),
+  getServiceAccounts: vi.fn(),
+  listPods: vi.fn(),
   resolveClusterImage: vi.fn(),
   createCRD: vi.fn(),
   listFiles: vi.fn(),
+  getTestPayloadCapabilities: vi.fn(),
+  checkS3TestPayloads: vi.fn(),
 }));
 
 vi.mock("@/services/api", () => ({ api: apiMock }));
@@ -28,6 +33,7 @@ vi.mock("@/components/guardian/PreflightPanel", () => ({
 }));
 vi.mock("@/components/K6StagesVisualEditor", () => ({
   default: () => <div>visual-stage-editor</div>,
+  LoadStageGraph: () => <div>load graph</div>,
 }));
 
 describe("K6TestWizard steps", () => {
@@ -67,13 +73,16 @@ describe("K6TestWizard steps", () => {
       env_vars: [],
     });
     apiMock.getNamespaces.mockResolvedValue(["qa"]);
+    apiMock.getServiceAccounts.mockResolvedValue([]);
+    apiMock.listPods.mockResolvedValue([]);
     apiMock.resolveClusterImage.mockImplementation(
       async (_clusterId: string, image: string) => image,
     );
     apiMock.listFiles.mockResolvedValue([]);
+    apiMock.getTestPayloadCapabilities.mockResolvedValue({});
   });
 
-  it("walks through template, target, load, resources, launch and review", async () => {
+  it("shows configuration together and preserves JavaScript edits across review navigation", async () => {
     render(
       <K6TestWizard
         open
@@ -82,21 +91,16 @@ describe("K6TestWizard steps", () => {
         onCreated={() => undefined}
       />,
     );
+    fireEvent.click(await screen.findByRole("button", { name: "quickOther" }));
     fireEvent.click(await screen.findByRole("button", { name: /Smoke test/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
-
     expect(await screen.findByLabelText("Cluster")).toBeTruthy();
     await waitFor(() =>
       expect(
         (screen.getByLabelText("Namespace") as HTMLSelectElement).value,
       ).toBe("qa"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
-
     expect(await screen.findByText("visual-stage-editor")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
     expect(await screen.findByLabelText("Limite CPU")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
 
     expect(
       await screen.findByRole("button", { name: /Lancer maintenant/ }),
@@ -106,10 +110,16 @@ describe("K6TestWizard steps", () => {
       0,
     );
     expect(screen.getByText("Cluster A / qa")).toBeTruthy();
+    const edited = "export default function () { /* reviewed */ }";
+    fireEvent.change(screen.getByLabelText("Script k6"), { target: { value: edited } });
+    fireEvent.click(screen.getByRole("button", { name: "Retour" }));
+    expect(screen.getByLabelText("Cluster")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
+    expect((screen.getByLabelText("Script k6") as HTMLTextAreaElement).value).toBe(edited);
   });
 
   it("does not fall back to default when no labeled namespace is returned", async () => {
-    apiMock.getNamespaces.mockResolvedValueOnce([]);
+    apiMock.getNamespaces.mockResolvedValue([]);
     render(
       <K6TestWizard
         open
@@ -119,8 +129,8 @@ describe("K6TestWizard steps", () => {
       />,
     );
 
+    fireEvent.click(await screen.findByRole("button", { name: "quickOther" }));
     fireEvent.click(await screen.findByRole("button", { name: /Smoke test/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
     await waitFor(() =>
       expect(
         (screen.getByLabelText("Namespace") as HTMLSelectElement).value,
@@ -158,10 +168,13 @@ describe("K6TestWizard steps", () => {
       />,
     );
 
+    fireEvent.click(await screen.findByRole("button", { name: "quickOther" }));
     fireEvent.click(await screen.findByRole("button", { name: /Smoke test/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
-
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Namespace") as HTMLSelectElement).value,
+      ).toBe("qa"),
+    );
     fireEvent.click(await screen.findByRole("checkbox", { name: /Amazon S3/ }));
     expect(screen.getByDisplayValue("S3_PRESIGNED_URL")).toBeTruthy();
     const s3Url = screen.getByLabelText("S3_PRESIGNED_URL") as HTMLInputElement;
@@ -178,12 +191,53 @@ describe("K6TestWizard steps", () => {
         onCreated={() => undefined}
       />,
     );
+    fireEvent.click(await screen.findByRole("button", { name: "quickOther" }));
     fireEvent.click(await screen.findByRole("button", { name: /Smoke test/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" })); // Target
-
-    // Navigate back to Template by clicking the Template stepper button
-    fireEvent.click(screen.getByRole("button", { name: "Template" }));
+    await waitFor(() => expect((screen.getByLabelText("Namespace") as HTMLSelectElement).value).toBe("qa"));
+    fireEvent.click(screen.getByRole("button", { name: "Vérification" }));
     expect(screen.queryByLabelText("Cluster")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "quickPrepare" }));
+    expect(screen.getByLabelText("Cluster")).toBeTruthy();
+  });
+
+  it("reviews inline and S3 payloads and verifies access with the selected ServiceAccount", async () => {
+    apiMock.getTestPayloadCapabilities.mockResolvedValue({ local: true, enabled: true });
+    apiMock.getServiceAccounts.mockResolvedValue(["workload-reader"]);
+    apiMock.checkS3TestPayloads.mockRejectedValueOnce(new Error("Object not found", { cause: "s3_missing" }))
+      .mockResolvedValue([{alias: "orders.json", mountPath: "/payloads/orders.json", size: 42, versionId: "v2", versionPolicy: "pinned"}]);
+    render(<K6TestWizard open advancedMode onClose={() => undefined} onCreated={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "quickOther" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Smoke test/ }));
+    await waitFor(() => expect((screen.getByLabelText("Namespace") as HTMLSelectElement).value).toBe("qa"));
+    await screen.findByRole("option", { name: "workload-reader" });
+    fireEvent.change(screen.getByLabelText("Compte de service"), { target: { value: "workload-reader" } });
+    fireEvent.click(await screen.findByRole("button", { name: "wizardInlineAdd" }));
+    fireEvent.change(screen.getByLabelText("wizardS3Alias"), { target: { value: "inline.json" } });
+    const inlineFixture = '{"fixture":"<img src=x>"}';
+    fireEvent.change(screen.getByLabelText("wizardInlineContent"), { target: { value: inlineFixture } });
+    fireEvent.click(screen.getByLabelText("wizardPayloadPreview"));
+    fireEvent.click(screen.getByRole("button", { name: "wizardS3Add" }));
+    fireEvent.change(screen.getAllByLabelText("wizardS3Alias")[1], { target: { value: "inline.json" } });
+    fireEvent.change(screen.getByLabelText("wizardS3Bucket"), { target: { value: "test-data" } });
+    fireEvent.change(screen.getByLabelText("wizardS3Key"), { target: { value: "fixtures/orders.json" } });
+    fireEvent.change(screen.getByLabelText("wizardS3Region"), { target: { value: "eu-west-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
+    expect(await screen.findByText("wizardLocalPayloadInvalid")).toBeTruthy();
+    fireEvent.change(screen.getAllByLabelText("wizardS3Alias")[1], { target: { value: "orders.json" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
+    expect(screen.getByText(/\/payloads\/inline.json/)).toBeTruthy();
+    const preview = screen.getByText(inlineFixture);
+    expect(preview.querySelector("img")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "wizardS3Check" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("wizardS3Missing");
+    fireEvent.click(screen.getByRole("button", { name: "wizardS3Check" }));
+    expect(await screen.findByText(/v2/)).toBeTruthy();
+    expect(apiMock.checkS3TestPayloads).toHaveBeenCalledWith("cluster-a", "qa", expect.objectContaining({ serviceAccount: "workload-reader" }), expect.any(AbortSignal));
+    fireEvent.click(screen.getByRole("button", { name: "Retour" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Amazon S3 1" })).getByRole("button", { name: "delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
+    expect(screen.queryByText(/\/payloads\/orders.json/)).toBeNull();
+    expect(screen.getByText(/\/payloads\/inline.json/)).toBeTruthy();
   });
 
   it("dynamically sets testrun or job based on parallelism", async () => {
@@ -195,10 +249,13 @@ describe("K6TestWizard steps", () => {
         onCreated={() => undefined}
       />,
     );
+    fireEvent.click(await screen.findByRole("button", { name: "quickOther" }));
     fireEvent.click(await screen.findByRole("button", { name: /Smoke test/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" })); // to Target
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" })); // to Load
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" })); // to Resources
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Namespace") as HTMLSelectElement).value,
+      ).toBe("qa"),
+    );
     
     const parallelismInput = await screen.findByLabelText("Parallélisme") as HTMLInputElement;
     expect(parallelismInput.value).toBe("2"); // default parallelism from template-a is 2
@@ -207,15 +264,13 @@ describe("K6TestWizard steps", () => {
     fireEvent.change(parallelismInput, { target: { value: "1" } });
     expect(parallelismInput.value).toBe("1");
     
-    // Proceed to Launch and then Review step
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" })); // to Launch
-    fireEvent.click(screen.getByRole("button", { name: "Continuer" })); // to Review
+    fireEvent.click(screen.getByRole("button", { name: "Continuer" }));
     
     // Confirm it shows Job in review step
     expect((await screen.findAllByText("Job")).length).toBeGreaterThan(0);
     
     // Click stepper to go back and verify it switches to TestRun if parallelism is changed to > 1
-    fireEvent.click(screen.getByRole("button", { name: "Ressources" }));
+    fireEvent.click(screen.getByRole("button", { name: "quickPrepare" }));
     const pInput = await screen.findByLabelText("Parallélisme") as HTMLInputElement;
     fireEvent.change(pInput, { target: { value: "3" } });
     
