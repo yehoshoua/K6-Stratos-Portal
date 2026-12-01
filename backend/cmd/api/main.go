@@ -58,6 +58,9 @@ func main() {
 	}
 
 	srv := server.NewServer(cfg, db)
+	if err := srv.MigrateRunDefaults(); err != nil {
+		log.Fatalf("Failed to protect legacy run defaults: %v", err)
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()

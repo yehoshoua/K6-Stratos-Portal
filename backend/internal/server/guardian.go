@@ -255,6 +255,10 @@ func (s *Server) handleGuardianValidate(w http.ResponseWriter, r *http.Request) 
 		if workload.Name == "" {
 			workload.Name = body.SubjectRef
 		}
+		if _, err = s.normalizeLaunch(s.storedCluster(body.ClusterID), body.Namespace, &workload); err != nil {
+			s.writeError(w, 400, err.Error())
+			return
+		}
 		subject, err = s.workloadSubject(r.Context(), body.ClusterID, body.Namespace, workload, requestedBy)
 		if err != nil {
 			if workload.PayloadVersion != 0 || len(workload.Payloads) > 0 {

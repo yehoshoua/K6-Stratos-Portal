@@ -148,6 +148,11 @@ func InitDB(driverName, dsn string) (*DB, error) {
 		return nil, err
 	}
 
+	if err := db.createExecutionTables(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+
 	return db, nil
 }
 

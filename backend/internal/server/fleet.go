@@ -101,7 +101,11 @@ func (s *Server) handleFleetSummary(w http.ResponseWriter, r *http.Request) {
 				if listErr != nil {
 					continue
 				}
-				status.ActiveRuns += len(items)
+				for _, item := range items {
+					if managedResource(&item) {
+						status.ActiveRuns++
+					}
+				}
 			}
 			statuses[i] = status
 			return nil

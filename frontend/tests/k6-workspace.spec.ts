@@ -554,3 +554,88 @@ test("modifies load stages and chaos action timings directly on the graph", asyn
   const latDurVal = Number(await latGroup.getByLabel("Duration (seconds)").inputValue());
   expect(latDurVal).toBeGreaterThan(10);
 });
+
+test("reads runner logs and stops the selected execution", async ({ page }) => {
+  await page.route("**/clusters/cluster-a/pods?namespace=qa", route => route.fulfill({
+    json: [{ name: "checkout-load-runner", status: "Running", labels: {} }],
+  }));
+  await page.route("**/pods/checkout-load-runner/logs?*", route => route.fulfill({
+    contentType: "text/plain", body: "k6 runner log",
+  }));
+  await page.route("**/crds/checkout-load?*", route => route.fulfill({ json: { success: true } }));
+
+  await page.goto("/tests");
+  const execution = page.getByRole("row", { name: /checkout-load/ });
+  await execution.getByRole("button", { name: "checkout-load" }).click();
+  await page.getByRole("button", { name: "Logs", exact: true }).click();
+  await expect(page.getByText("k6 runner log")).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  await execution.getByRole("button", { name: "Stop test" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Stop this test run?" });
+  const deletion = page.waitForRequest(request => request.method() === "DELETE" &&
+    request.url().includes("/crds/checkout-load") &&
+    new URL(request.url()).searchParams.get("kind") === "TestRun");
+  await confirmation.getByRole("button", { name: "Stop test" }).click();
+  await deletion;
+  await expect(page.getByText("The test run was stopped.")).toBeVisible();
+});
+
+test("compares archived runs and displays each verdict in French", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("pref-lang", "fr"));
+  const shared = {
+    cluster_id: "cluster-a",
+    namespace: "qa",
+    kind: "TestRun",
+    status: "succeeded",
+    trigger: "manual",
+    parallelism: 2,
+    runner_image: "grafana/k6:stable",
+    created_ms: Date.UTC(2026, 10, 30, 8),
+    finished_ms: Date.UTC(2026, 10, 30, 8, 1),
+  };
+  const candidate = { ...shared, id: "current", name: "checkout-current" };
+  const baseline = { ...shared, id: "baseline", name: "checkout-baseline" };
+  await page.route("**/api/v1/executions?**", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.has("cluster_id")) {
+      expect(query.get("namespace")).toBe("qa");
+      expect(query.get("cluster_id")).toBe("cluster-a");
+      if (query.get("before") === "next-page") {
+        return route.fulfill({ json: { runs: [baseline], next: "" } });
+      }
+      return route.fulfill({ json: { runs: [candidate], next: "next-page" } });
+    }
+    return route.fulfill({ json: { runs: [candidate, baseline], next: "" } });
+  });
+  await page.route("**/api/v1/executions/current/compare?baseline=baseline", (route) =>
+    route.fulfill({
+      json: {
+        verdict: "regression",
+        signals: [
+          { metric: "p95", unit: "percent", baseline: 200, candidate: 250, delta: 25, tolerance: 15, verdict: "regression" },
+          { metric: "error_rate", unit: "percentage_points", baseline: 0.01, candidate: 0.015, delta: 0.5, tolerance: 1, verdict: "pass" },
+          { metric: "throughput", unit: "percent", baseline: 50, candidate: null, delta: null, tolerance: 10, verdict: "missing" },
+        ],
+      },
+    }),
+  );
+
+  await page.goto("/tests");
+  await page.getByRole("button", { name: "Historique" }).click();
+  await expect(page).toHaveURL(/tab=history/);
+  const action = page.getByRole("row", { name: /checkout-current/ }).getByRole("button", { name: "Comparer à une référence" });
+  await action.click();
+  const dialog = page.getByRole("dialog", { name: "Comparer à une référence" });
+  await expect(dialog.getByText(/Aucune référence compatible/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Charger les exécutions précédentes" }).click();
+  await dialog.getByLabel("Exécution de référence").selectOption("baseline");
+  await dialog.getByRole("button", { name: "Comparer", exact: true }).click();
+  await expect(dialog.getByRole("status")).toContainText("Régression");
+  await expect(dialog.getByRole("row", { name: /Latence HTTP p95/ })).toContainText("250 ms");
+  await expect(dialog.getByRole("row", { name: /Taux d’erreur HTTP/ })).toContainText("+0,5 pt");
+  await expect(dialog.getByRole("row", { name: /Débit HTTP/ })).toContainText("Indisponible");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(action).toBeFocused();
+});

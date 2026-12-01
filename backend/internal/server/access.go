@@ -99,20 +99,23 @@ func (s *Server) clusterAccess(r *http.Request, id string, write bool) (*databas
 			configured = append(configured, ns)
 		}
 	}
-	if len(configured) > 0 {
-		if allowed == nil {
-			allowed = configured
-		} else {
-			intersection := []string{}
-			for _, ns := range allowed {
-				if containsString(configured, ns) {
-					intersection = append(intersection, ns)
-				}
-			}
-			allowed = intersection
-		}
+	if len(configured) == 0 {
+		// Inventory and administrator discovery are available, but workload
+		// routes require a destination on the saved allowlist.
+		return c, []string{}, nil
 	}
-	if allowed != nil && len(allowed) == 0 {
+	if allowed == nil {
+		allowed = configured
+	} else {
+		intersection := []string{}
+		for _, ns := range allowed {
+			if containsString(configured, ns) {
+				intersection = append(intersection, ns)
+			}
+		}
+		allowed = intersection
+	}
+	if len(allowed) == 0 {
 		return nil, nil, fmt.Errorf("namespace access denied")
 	}
 	return c, allowed, nil
@@ -194,7 +197,7 @@ func (s *Server) authorizeRequest(w http.ResponseWriter, r *http.Request) bool {
 				break
 			}
 		}
-		if writeRequest(r) && ns == "all" {
+		if ns == "all" && (writeRequest(r) || r.PathValue("name") != "" || r.PathValue("pod_name") != "") {
 			return deny()
 		}
 		if s.authorizeCluster(r, r.PathValue("id"), ns, writeRequest(r)) != nil {
@@ -300,6 +303,12 @@ func requiredTokenScope(r *http.Request) string {
 	if p == "/api/auth/me" {
 		return ""
 	}
+	if p == "/api/v1/executions" {
+		return "tests:read"
+	}
+	if strings.HasPrefix(p, "/api/v1/executions/") && strings.HasSuffix(p, "/compare") {
+		return "metrics:read"
+	}
 	if strings.HasPrefix(p, "/api/influx/") {
 		return "metrics:read"
 	}
@@ -358,7 +367,7 @@ func requiredTokenScope(r *http.Request) string {
 		return "schedules:create"
 	}
 	if p == "/api/settings/defaults" {
-		return "tests:update"
+		return "admin:full"
 	}
 	return "admin:full"
 }

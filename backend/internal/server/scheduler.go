@@ -35,6 +35,8 @@ const (
 
 var testRunSuffixRegex = regexp.MustCompile(`[-_][0-9]{4}(?:-|_)[0-9]{2}(?:-|_)[0-9]{2}(?:-|_)[0-9]{2}(?:-|_)[0-9]{2}$`)
 
+var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+
 type scheduleState struct {
 	cronExpr string
 	schedule cron.Schedule
@@ -42,14 +44,19 @@ type scheduleState struct {
 }
 
 // RunAsLeader starts every leader-only singleton background worker
-// (currently just the schedule runner) and returns a stop function that
+// and returns a stop function that
 // blocks until they have all exited cleanly. Call it from
 // leaderelection's OnStartedLeading callback; call the returned stop
 // function from OnStoppedLeading before returning, so a demoted replica
 // never has a stale ticker still writing to the database.
 func (s *Server) RunAsLeader(ctx context.Context) (stop func()) {
-	log.Printf("leader: elected — starting schedule runner")
-	return s.startScheduleRunner(ctx)
+	log.Printf("leader: elected — starting schedule runner and execution history")
+	stopSchedules := s.startScheduleRunner(ctx)
+	stopHistory := s.startExecutionHistory(ctx)
+	return func() {
+		stopHistory()
+		stopSchedules()
+	}
 }
 
 // startScheduleRunner launches the cron polling loop. It is a leader-only
@@ -63,7 +70,7 @@ func (s *Server) startScheduleRunner(ctx context.Context) (stop func()) {
 		return func() {}
 	}
 
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+	parser := cronParser
 	states := map[int]*scheduleState{}
 	templateStates := map[string]*scheduleState{}
 	ticker := time.NewTicker(scheduleTickInterval)
@@ -259,8 +266,8 @@ func (s *Server) runScheduleTestRun(ctx context.Context, sched *database.TestSch
 	}
 	if template.ScriptContent == "" && template.ScriptName != "" {
 		cm, err := client.Clientset.CoreV1().ConfigMaps(sched.Namespace).Get(ctx, template.ScriptName, metav1.GetOptions{})
-		if err != nil {
-			return fmt.Errorf("cannot validate scheduled script: %w", err)
+		if err != nil || !managedResource(cm) {
+			return fmt.Errorf("cannot validate an unapproved scheduled ConfigMap script")
 		}
 		file := template.ScriptFile
 		if file == "" {
@@ -293,9 +300,7 @@ func (s *Server) runScheduleTestRun(ctx context.Context, sched *database.TestSch
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      configMapName,
 				Namespace: sched.Namespace,
-				Labels: map[string]string{
-					"k6s": "enabled",
-				},
+				Labels:    managedLabels(),
 			},
 			Data: map[string]string{
 				scriptFile: template.ScriptContent,
@@ -347,10 +352,16 @@ func (s *Server) runScheduleTestRun(ctx context.Context, sched *database.TestSch
 		spec["runner"] = runnerSpec
 	}
 
-	labels := map[string]string{
-		"k6s":             "enabled",
-		"k6s-schedule-id": strconv.Itoa(sched.ID),
+	workload := workloadRequest{ResourceKind: "testrun", Spec: spec}
+	grant, err := normalizeRunnerRequest(clusterConfig, sched.Namespace, &workload)
+	if err != nil {
+		return err
 	}
+	secureTestRunSpec(workload.Spec, grant)
+	setTestRunMetricID(workload.Spec, resourceName)
+
+	labels := managedLabels()
+	labels["k6s-schedule-id"] = strconv.Itoa(sched.ID)
 	if runSource != "" {
 		labels["k6s-run-source"] = runSource
 	}
@@ -373,13 +384,16 @@ func (s *Server) runScheduleTestRun(ctx context.Context, sched *database.TestSch
 		},
 	}
 
+	var created *unstructured.Unstructured
 	if err := withRetry(ctx, scheduleRetryAttempts, scheduleRetryBaseDelay, func() error {
-		_, err := client.CreateK6CustomResource(ctx, sched.Namespace, obj)
+		var err error
+		created, err = client.CreateK6CustomResource(ctx, sched.Namespace, obj)
 		return err
 	}); err != nil {
 		return fmt.Errorf("failed to create TestRun: %w", err)
 	}
 
+	s.recordExecution(testRunExecution(s.historyTarget(sched.ClusterID, sched.Namespace), created, time.Now()))
 	return nil
 }
 
@@ -402,6 +416,9 @@ func applyConfigMap(ctx context.Context, cmClient corev1client.ConfigMapInterfac
 			}
 		}
 		if existing != nil {
+			if !managedResource(existing) {
+				return apierrors.NewConflict(corev1.Resource("configmaps"), cm.Name, fmt.Errorf("existing ConfigMap is not managed by Stratos"))
+			}
 			cmCopy := cm.DeepCopy()
 			cmCopy.ResourceVersion = existing.ResourceVersion
 			_, err = cmClient.Update(ctx, cmCopy, metav1.UpdateOptions{})

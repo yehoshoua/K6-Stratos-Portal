@@ -316,7 +316,70 @@ export interface AuditLogEntry {
   created_at: string;
 }
 
+export interface ExecutionHistoryItem {
+  id: string;
+  cluster_id: string;
+  namespace: string;
+  kind: "Job" | "TestRun";
+  name: string;
+  status: "pending" | "running" | "succeeded" | "failed" | "stopped" | "removed" | "unknown";
+  trigger: "manual" | "scheduled";
+  parallelism: number;
+  runner_image: string;
+  created_ms: number;
+  finished_ms?: number;
+}
+
+export interface ExecutionHistoryPage {
+  runs: ExecutionHistoryItem[];
+  next: string;
+}
+
+export type ExecutionVerdict = "pass" | "regression" | "inconclusive";
+
+export interface ExecutionSignal {
+  metric: "p95" | "error_rate" | "throughput";
+  unit: "percent" | "percentage_points";
+  baseline: number | null;
+  candidate: number | null;
+  delta: number | null;
+  tolerance: number;
+  verdict: ExecutionVerdict | "missing";
+}
+
+export interface ExecutionComparison {
+  verdict: ExecutionVerdict;
+  reason?: "configuration" | "metrics" | "query" | "candidate_failed";
+  signals: ExecutionSignal[];
+}
+
 export const api = {
+  async getExecutionHistory(
+    filters: { before?: string; cluster_id?: string; namespace?: string },
+    signal?: AbortSignal,
+  ): Promise<ExecutionHistoryPage> {
+    const query = new URLSearchParams();
+    if (filters.before) query.set("before", filters.before);
+    if (filters.cluster_id) query.set("cluster_id", filters.cluster_id);
+    if (filters.namespace) query.set("namespace", filters.namespace);
+    const res = await apiFetch(`${BASE_URL}/v1/executions?${query}`, { headers: getHeaders(), signal });
+    if (!res.ok) throw new Error("Unable to load execution history");
+    return res.json();
+  },
+
+  async compareExecutions(
+    id: string,
+    baseline: string,
+    signal?: AbortSignal,
+  ): Promise<ExecutionComparison> {
+    const query = new URLSearchParams({ baseline });
+    const res = await apiFetch(`${BASE_URL}/v1/executions/${encodeURIComponent(id)}/compare?${query}`, {
+      headers: getHeaders(), signal,
+    });
+    if (!res.ok) throw new Error("Unable to compare executions");
+    return res.json();
+  },
+
   // Auth
   async login(username: string, password: string) {
     const res = await apiFetch(`${BASE_URL}/auth/login`, {
@@ -673,7 +736,7 @@ export const api = {
     return res.json();
   },
 
-  async deleteCRD(clusterId: string, name: string, namespace = 'default', kind?: 'TestRun' | 'Job'): Promise<void> {
+  async deleteCRD(clusterId: string, name: string, namespace = 'default', kind?: 'TestRun' | 'Job' | 'CronJob'): Promise<void> {
     const params = new URLSearchParams({ namespace });
     if (kind) params.set('kind', kind);
     const res = await apiFetch(`${BASE_URL}/k8s/clusters/${clusterId}/crds/${name}?${params.toString()}`, {
@@ -1067,16 +1130,31 @@ export const api = {
   },
 
   // CRD Relaunch
-  async relaunchCRD(clusterId: string, name: string, namespace: string): Promise<any> {
-    const res = await apiFetch(`${BASE_URL}/k8s/clusters/${clusterId}/crds/${name}/relaunch?namespace=${namespace}`, {
+  async relaunchCRD(clusterId: string, name: string, namespace: string, kind?: 'Job' | 'CronJob' | 'TestRun'): Promise<K6CRD> {
+    const query = new URLSearchParams({ namespace });
+    if (kind) query.set('kind', kind);
+    const res = await apiFetch(`${BASE_URL}/k8s/clusters/${clusterId}/crds/${name}/relaunch?${query}`, {
       method: 'POST',
       headers: getHeaders(),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: 'Failed to relaunch test' }));
+      const err = await res.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to relaunch test');
     }
     return res.json();
+  },
+
+  async editBatchCronJob(clusterId: string, name: string, namespace: string, cronExpression: string): Promise<void> {
+    const query = new URLSearchParams({ namespace });
+    const res = await apiFetch(`${BASE_URL}/k8s/clusters/${clusterId}/batch-workloads/cronjobs/${name}?${query}`, {
+      method: 'PATCH',
+      headers: getHeaders(),
+      body: JSON.stringify({ cronExpression }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to update schedule');
+    }
   },
 
   // Schedules CRUD
@@ -1169,18 +1247,12 @@ export const api = {
     const res = await apiFetch(`${BASE_URL}/settings/defaults`, { headers: getHeaders() });
     if (!res.ok) throw new Error('Failed to fetch run defaults');
     const raw = await res.json();
-    const envVars = Array.isArray(raw.env_vars)
-      ? raw.env_vars.map((entry: any) => ({
-          key: typeof entry?.key === 'string' ? entry.key : (typeof entry?.name === 'string' ? entry.name : ''),
-          value: typeof entry?.value === 'string' ? entry.value : '',
-        })).filter((entry: { key: string; value: string }) => entry.key !== '' || entry.value !== '')
-      : [];
     return {
-      output_args: raw.output_args ?? '--out influxdb=http://grafana-hub-influxdb.grafana-hub.svc.cluster.local:8086/k6s',
+      output_args: raw.output_args ?? '',
       use_output:  raw.use_output === 'true',
       use_image:   raw.use_image  === 'true',
       image_url:   raw.image_url   ?? '',
-      env_vars:    envVars,
+      env_vars:    [],
     };
   },
 
@@ -1213,14 +1285,16 @@ export const api = {
       use_output:  d.use_output  ? 'true' : 'false',
       use_image:   d.use_image   ? 'true' : 'false',
       image_url:   d.image_url,
-      env_vars:    d.env_vars.map((entry) => ({ key: entry.key, value: entry.value })),
     };
     const res = await apiFetch(`${BASE_URL}/settings/defaults`, {
       method: 'POST',
       headers: getHeaders(),
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error('Failed to save run defaults');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to save run defaults');
+    }
   },
 
   // Guardian multi-agent validation runtime

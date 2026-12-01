@@ -30,6 +30,7 @@ type Server struct {
 	config        *config.Config
 	authSvc       *auth.AuthService
 	influxSvc     *influx.MetricsService
+	influxMu      sync.RWMutex
 	db            *database.DB
 	clientCache   map[string]*k8s.EKSClusterClient
 	clientCacheMu sync.RWMutex
@@ -291,7 +292,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 
 	// Run defaults routes (editor+)
 	mux.HandleFunc("GET /api/settings/defaults", s.authMiddleware(s.handleGetRunDefaults))
-	mux.HandleFunc("POST /api/settings/defaults", s.authMiddleware(s.editorOrAdmin(s.handleSaveRunDefaults)))
+	mux.HandleFunc("POST /api/settings/defaults", s.authMiddleware(s.adminOnly(s.handleSaveRunDefaults)))
 
 	// Appearance settings (default palette for new users)
 	mux.HandleFunc("GET /api/settings/appearance", s.handleGetAppearanceSettings)
@@ -315,6 +316,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/k8s/clusters/{id}/crds/{name}", s.authMiddleware(s.editorOrAdmin(s.handleDeleteCRD)))
 	mux.HandleFunc("POST /api/k8s/clusters/{id}/crds/{name}/relaunch", s.authMiddleware(s.editorOrAdmin(s.handleRelaunchCRD)))
 	mux.HandleFunc("GET /api/k8s/clusters/{id}/batch-workloads", s.authMiddleware(s.handleListBatchWorkloads))
+	mux.HandleFunc("PATCH /api/k8s/clusters/{id}/batch-workloads/cronjobs/{name}", s.authMiddleware(s.editorOrAdmin(s.handleEditBatchCronJob)))
 	mux.HandleFunc("POST /api/k8s/clusters/{id}/batch-workloads/cronjobs/{name}/toggle", s.authMiddleware(s.editorOrAdmin(s.handleToggleBatchCronJob)))
 	mux.HandleFunc("GET /api/k8s/clusters/{id}/configmaps/{name}", s.authMiddleware(s.handleGetConfigMap))
 	mux.HandleFunc("GET /api/k8s/clusters/{id}/configmaps", s.authMiddleware(s.handleListConfigMaps))
@@ -360,6 +362,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/users/{username}/scopes/{scopeId}", s.authMiddleware(s.adminOnly(s.handleDeleteUserScope)))
 
 	// Fleet-wide dashboard summary (parallelized across registered clusters)
+	mux.HandleFunc("GET /api/v1/executions", s.authMiddleware(s.handleExecutionHistory))
+	mux.HandleFunc("GET /api/v1/executions/{id}/compare", s.authMiddleware(s.handleCompareExecutions))
 	mux.HandleFunc("GET /api/v1/fleet/summary", s.authMiddleware(s.handleFleetSummary))
 }
 
@@ -369,6 +373,12 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The browser normally reaches this API through the same-origin Next.js
 		// proxy. Only explicitly configured origins may call it cross-origin.
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		origin := r.Header.Get("Origin")
 		if allowedOrigins := os.Getenv("CORS_ALLOWED_ORIGINS"); origin != "" && allowedOrigins != "" {
 			for _, allowed := range strings.Split(allowedOrigins, ",") {
@@ -379,7 +389,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 				}
 			}
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
 		if r.Method == http.MethodOptions {
@@ -625,8 +635,35 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) metricsConfigured() bool {
+	s.influxMu.RLock()
+	defer s.influxMu.RUnlock()
+	return s.influxSvc.Configured()
+}
+
+func (s *Server) listMetricRuns(ctx context.Context) ([]influx.TestRunSummary, error) {
+	s.influxMu.RLock()
+	defer s.influxMu.RUnlock()
+	return s.influxSvc.ListTestRuns(ctx)
+}
+
+func (s *Server) queryK6Metrics(ctx context.Context, run, metric, duration, start, stop, cluster, namespace string) ([]influx.TestMetricPoint, error) {
+	s.influxMu.RLock()
+	defer s.influxMu.RUnlock()
+	return s.influxSvc.QueryK6Metrics(ctx, run, metric, duration, start, stop, cluster, namespace)
+}
+
+func (s *Server) replaceInfluxService(service *influx.MetricsService) {
+	s.influxMu.Lock()
+	defer s.influxMu.Unlock()
+	if s.influxSvc != nil {
+		s.influxSvc.Close()
+	}
+	s.influxSvc = service
+}
+
 func (s *Server) handleListTestRuns(w http.ResponseWriter, r *http.Request) {
-	runs, err := s.influxSvc.ListTestRuns(r.Context())
+	runs, err := s.listMetricRuns(r.Context())
 	if err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":"%v"}`, err), http.StatusInternalServerError)
 		return
@@ -644,7 +681,7 @@ func (s *Server) handleListTestRuns(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleInfluxStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"configured": s.influxSvc.Configured()})
+	json.NewEncoder(w).Encode(map[string]bool{"configured": s.metricsConfigured()})
 }
 
 func (s *Server) checkSLATemplate(runID string) *database.K6Template {
@@ -685,7 +722,7 @@ func (s *Server) handleGetRunMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	points, err := s.influxSvc.QueryK6Metrics(r.Context(), runID, metric, duration, start, stop, cluster, namespace)
+	points, err := s.queryK6Metrics(r.Context(), runID, metric, duration, start, stop, cluster, namespace)
 	if err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":"failed to query metrics: %v"}`, err), http.StatusInternalServerError)
 		return
@@ -873,8 +910,7 @@ func (s *Server) handleSetInfluxDBConfig(w http.ResponseWriter, r *http.Request)
 	s.config.InfluxBucket = body.Bucket
 
 	// Reinitialize InfluxDB service client
-	s.influxSvc.Close()
-	s.influxSvc = influx.NewMetricsService(body.Version, body.URL, body.Token, body.Org, body.Bucket, body.Username, body.Password, body.Method)
+	s.replaceInfluxService(influx.NewMetricsService(body.Version, body.URL, body.Token, body.Org, body.Bucket, body.Username, body.Password, body.Method))
 
 	w.Header().Set("Content-Type", "application/json")
 	if warningMsg != "" {
@@ -1024,8 +1060,7 @@ func (s *Server) handleCreateInfluxServer(w http.ResponseWriter, r *http.Request
 
 	if newConfig.IsActive {
 		_ = s.db.SetActiveInfluxConfig(newConfig.ID)
-		s.influxSvc.Close()
-		s.influxSvc = influx.NewMetricsService(newConfig.Version, newConfig.URL, newConfig.Token, newConfig.Org, newConfig.Bucket, newConfig.Username, newConfig.Password, newConfig.Method)
+		s.replaceInfluxService(influx.NewMetricsService(newConfig.Version, newConfig.URL, newConfig.Token, newConfig.Org, newConfig.Bucket, newConfig.Username, newConfig.Password, newConfig.Method))
 
 		s.config.InfluxURL = newConfig.URL
 		s.config.InfluxToken = newConfig.Token
@@ -1119,8 +1154,7 @@ func (s *Server) handleUpdateInfluxServer(w http.ResponseWriter, r *http.Request
 	}
 
 	if updated.IsActive {
-		s.influxSvc.Close()
-		s.influxSvc = influx.NewMetricsService(updated.Version, updated.URL, updated.Token, updated.Org, updated.Bucket, updated.Username, updated.Password, updated.Method)
+		s.replaceInfluxService(influx.NewMetricsService(updated.Version, updated.URL, updated.Token, updated.Org, updated.Bucket, updated.Username, updated.Password, updated.Method))
 
 		s.config.InfluxURL = updated.URL
 		s.config.InfluxToken = updated.Token
@@ -1163,10 +1197,7 @@ func (s *Server) handleDeleteInfluxServer(w http.ResponseWriter, r *http.Request
 	}
 
 	if toDelete.IsActive {
-		if s.influxSvc != nil {
-			s.influxSvc.Close()
-		}
-		s.influxSvc = influx.NewMetricsService("v2", "", "", "", "", "", "", "POST")
+		s.replaceInfluxService(influx.NewMetricsService("v2", "", "", "", "", "", "", "POST"))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1195,8 +1226,7 @@ func (s *Server) handleActivateInfluxServer(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	s.influxSvc.Close()
-	s.influxSvc = influx.NewMetricsService(active.Version, active.URL, active.Token, active.Org, active.Bucket, active.Username, active.Password, active.Method)
+	s.replaceInfluxService(influx.NewMetricsService(active.Version, active.URL, active.Token, active.Org, active.Bucket, active.Username, active.Password, active.Method))
 
 	s.config.InfluxURL = active.URL
 	s.config.InfluxToken = active.Token
@@ -1205,101 +1235,6 @@ func (s *Server) handleActivateInfluxServer(w http.ResponseWriter, r *http.Reque
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(publicInfluxConfig(active))
-}
-
-type runDefaultEnvVar struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
-func (s *Server) handleGetRunDefaults(w http.ResponseWriter, r *http.Request) {
-	if s.db == nil {
-		http.Error(w, `{"error":"database not initialized"}`, http.StatusInternalServerError)
-		return
-	}
-	outputArgs, _ := s.db.GetSetting("run_default_output_args")
-	useOutput, _ := s.db.GetSetting("run_default_use_output")
-	useImage, _ := s.db.GetSetting("run_default_use_image")
-	imageURL, _ := s.db.GetSetting("run_default_image_url")
-	envVarsRaw, _ := s.db.GetSetting("run_default_env_vars")
-
-	// Seed defaults on first access
-	if outputArgs == "" {
-		outputArgs = "--out influxdb=http://grafana-hub-influxdb.grafana-hub.svc.cluster.local:8086/k6s"
-	}
-	if useOutput == "" {
-		useOutput = "false"
-	}
-	if useImage == "" {
-		useImage = "false"
-	}
-	if envVarsRaw == "" {
-		envVarsRaw = "[]"
-	}
-
-	var envVars []runDefaultEnvVar
-	if err := json.Unmarshal([]byte(envVarsRaw), &envVars); err != nil {
-		envVars = []runDefaultEnvVar{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"output_args": outputArgs,
-		"use_output":  useOutput,
-		"use_image":   useImage,
-		"image_url":   imageURL,
-		"env_vars":    envVars,
-	})
-}
-
-func (s *Server) handleSaveRunDefaults(w http.ResponseWriter, r *http.Request) {
-	if s.db == nil {
-		http.Error(w, `{"error":"database not initialized"}`, http.StatusInternalServerError)
-		return
-	}
-	var body struct {
-		OutputArgs string             `json:"output_args"`
-		UseOutput  string             `json:"use_output"`
-		UseImage   string             `json:"use_image"`
-		ImageURL   string             `json:"image_url"`
-		EnvVars    []runDefaultEnvVar `json:"env_vars"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
-		return
-	}
-
-	cleanedEnv := make([]runDefaultEnvVar, 0, len(body.EnvVars))
-	for _, envVar := range body.EnvVars {
-		key := strings.TrimSpace(envVar.Key)
-		if key == "" {
-			continue
-		}
-		cleanedEnv = append(cleanedEnv, runDefaultEnvVar{
-			Key:   key,
-			Value: strings.TrimSpace(envVar.Value),
-		})
-	}
-	envBytes, err := json.Marshal(cleanedEnv)
-	if err != nil {
-		http.Error(w, `{"error":"invalid env vars"}`, http.StatusBadRequest)
-		return
-	}
-	pairs := map[string]string{
-		"run_default_output_args": body.OutputArgs,
-		"run_default_use_output":  body.UseOutput,
-		"run_default_use_image":   body.UseImage,
-		"run_default_image_url":   body.ImageURL,
-		"run_default_env_vars":    string(envBytes),
-	}
-	for k, v := range pairs {
-		if err := s.db.UpsertSetting(k, v); err != nil {
-			http.Error(w, fmt.Sprintf(`{"error":"failed to save setting %s: %v"}`, k, err), http.StatusInternalServerError)
-			return
-		}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(`{"ok":true}`))
 }
 
 func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
@@ -1731,7 +1666,7 @@ func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if !s.unrestrictedAdmin(r) {
-		runs, err := s.influxSvc.ListTestRuns(r.Context())
+		runs, err := s.listMetricRuns(r.Context())
 		if err != nil {
 			s.writeError(w, 502, "failed to authorize alerts")
 			return
@@ -1780,7 +1715,7 @@ func (s *Server) handleStreamRunMetrics(w http.ResponseWriter, r *http.Request) 
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
-	points, err := s.influxSvc.QueryK6Metrics(r.Context(), runID, metric, "5m", "", "", cluster, namespace)
+	points, err := s.queryK6Metrics(r.Context(), runID, metric, "5m", "", "", cluster, namespace)
 	if err == nil {
 		data, _ := json.Marshal(points)
 		fmt.Fprintf(w, "data: %s\n\n", data)
@@ -1792,7 +1727,7 @@ func (s *Server) handleStreamRunMetrics(w http.ResponseWriter, r *http.Request) 
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:
-			points, err := s.influxSvc.QueryK6Metrics(r.Context(), runID, metric, "10s", "", "", cluster, namespace)
+			points, err := s.queryK6Metrics(r.Context(), runID, metric, "10s", "", "", cluster, namespace)
 			if err != nil {
 				continue
 			}

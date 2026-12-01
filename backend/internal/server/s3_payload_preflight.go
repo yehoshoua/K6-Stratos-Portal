@@ -149,7 +149,7 @@ func (s *Server) handleS3PayloadCapability(w http.ResponseWriter, r *http.Reques
 	image, grants := s3PayloadConfig()
 	enabled := false
 	for _, grant := range grants {
-		if image != "" && grant.Workspace == r.Header.Get("X-Workspace-ID") &&
+		if digestImage.MatchString(image) && grant.Workspace == r.Header.Get("X-Workspace-ID") &&
 			grant.Cluster == r.PathValue("id") && grant.Namespace == r.URL.Query().Get("namespace") {
 			enabled = true
 			break
@@ -198,11 +198,14 @@ func (s *Server) handleS3PayloadPreflight(w http.ResponseWriter, r *http.Request
 
 func (s *Server) prepareS3Payloads(ctx context.Context, client kubernetes.Interface, cluster *ClusterConfig, namespace, serviceAccount string, payloads []normalizedTestPayload) (string, []s3PayloadMetadata, int, error) {
 	image, grants := s3PayloadConfig()
-	if image == "" {
-		return "", nil, http.StatusServiceUnavailable, fmt.Errorf("S3 payload preflight is not configured")
+	if !digestImage.MatchString(image) {
+		return "", nil, http.StatusServiceUnavailable, fmt.Errorf("S3 payload preflight requires an approved image digest")
 	}
 	if len(payloads) == 0 || len(payloads) > maxS3Payloads || len(validation.IsDNS1123Subdomain(serviceAccount)) > 0 {
 		return "", nil, http.StatusBadRequest, fmt.Errorf("invalid S3 payload preflight request")
+	}
+	if _, err := runnerPermission(cluster.ID, namespace, serviceAccount); err != nil {
+		return "", nil, http.StatusForbidden, err
 	}
 	owners := make([]string, len(payloads))
 	for i, payload := range payloads {

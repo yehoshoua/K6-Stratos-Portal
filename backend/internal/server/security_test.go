@@ -256,7 +256,7 @@ func TestSecurityGuardianBindsCompletedValidation(t *testing.T) {
 }
 func TestSecurityReferencedScriptIsValidated(t *testing.T) {
 	s, _ := securityServer(t)
-	kube := kubefake.NewClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "script", Namespace: "qa"}, Data: map[string]string{"script.js": `const password = "secret-value";`}})
+	kube := kubefake.NewClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "script", Namespace: "qa", Labels: managedLabels()}, Data: map[string]string{"script.js": `const password = "secret-value";`}})
 	s.clientCache["allowed"] = &k8s.EKSClusterClient{Clientset: kube}
 	subject, err := s.workloadSubject(context.Background(), "allowed", "qa", workloadRequest{Name: "demo", Spec: map[string]interface{}{"script": map[string]interface{}{"configMap": map[string]interface{}{"name": "script", "file": "script.js"}}}}, "editor")
 	if err != nil {
@@ -405,6 +405,7 @@ func TestSecurityMetricsRejectAmbiguousClusterNames(t *testing.T) {
 }
 
 func TestSecurityJobPreservesGuidedSecretAndRunIDReferences(t *testing.T) {
+	t.Setenv("STRATOS_RUNNER_GRANTS", `[{"cluster":"allowed","namespace":"qa","serviceAccount":"stratos-load-runner","secretKeys":{"api-auth":["token"]}}]`)
 	s, mux := securityServer(t)
 	kube := kubefake.NewClientset()
 	s.clientCache["allowed"] = &k8s.EKSClusterClient{Clientset: kube}

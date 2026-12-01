@@ -74,7 +74,8 @@ func TestS3PayloadGrantIsScoped(t *testing.T) {
 }
 
 func TestS3PreflightRejectsUnauthorizedTargetsBeforeCreatingPods(t *testing.T) {
-	t.Setenv("STRATOS_S3_PAYLOAD_IMAGE", "approved-image")
+	t.Setenv("STRATOS_S3_PAYLOAD_IMAGE", defaultRunnerImage)
+	t.Setenv("STRATOS_RUNNER_GRANTS", `[{"cluster":"allowed","namespace":"qa","serviceAccount":"runner"}]`)
 	t.Setenv("STRATOS_S3_PAYLOAD_GRANTS", `[{"workspace":"default","cluster":"allowed","namespace":"qa","serviceAccount":"runner","bucket":"test-data","region":"eu-west-1","prefix":"fixtures/","owner":"123456789012"}]`)
 	s, mux := securityServer(t)
 	kube := kubefake.NewSimpleClientset()

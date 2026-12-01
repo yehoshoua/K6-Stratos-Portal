@@ -12,6 +12,7 @@ import {
   Code2,
   FileText,
   Gauge,
+  History,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -23,9 +24,11 @@ import {
   X,
 } from "lucide-react";
 import SimpleRunFollow, { type FollowRun } from "@/components/SimpleRunFollow";
+import ExecutionHistory from "@/components/ExecutionHistory";
 import K6TestWizard from "@/components/K6TestWizard";
 import Modal from "@/components/ui/Modal";
 import { usePreferences } from "@/components/PreferencesContext";
+import { getExecutionHistoryCopy } from "@/i18n/executionHistory";
 import { getK6WorkspaceCopy } from "@/i18n/k6Workspace";
 import { api, BatchWorkload, ClusterConfig, K6Template } from "@/services/api";
 import {
@@ -37,7 +40,7 @@ import {
   ScheduleViewModel,
 } from "@/utils/k6Operations";
 
-type WorkspaceTab = "executions" | "schedules" | "scripts";
+type WorkspaceTab = "executions" | "history" | "schedules" | "scripts";
 type DrawerTab = "summary" | "metrics" | "logs" | "configuration";
 type ConfigMapItem = {
   name: string;
@@ -61,7 +64,7 @@ type DeleteTarget = {
   clusterId: string;
   name: string;
   namespace: string;
-  resourceKind?: ExecutionViewModel["resourceKind"];
+  resourceKind?: ExecutionViewModel["resourceKind"] | "CronJob";
   action?: "delete" | "stop";
 };
 
@@ -86,6 +89,7 @@ export default function TestsWorkspacePage() {
   const { lang, t } = usePreferences();
   const copy = getK6WorkspaceCopy(lang);
   const [tab, setTab] = useState<WorkspaceTab>("executions");
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   const [advancedMode, setAdvancedMode] = useState(false);
   const [role, setRole] = useState("viewer");
   const [clusters, setClusters] = useState<ClusterConfig[]>([]);
@@ -188,6 +192,7 @@ export default function TestsWorkspacePage() {
         "tab",
       );
       if (
+        requestedTab === "history" ||
         requestedTab === "schedules" ||
         requestedTab === "scripts" ||
         requestedTab === "executions"
@@ -369,16 +374,7 @@ export default function TestsWorkspacePage() {
   const relaunch = async (item: ExecutionViewModel) => {
     if (!canEdit) return;
     try {
-      if (item.resourceKind === "Job") {
-        await api.createCRD(item.clusterId, item.namespace, {
-          name: `${item.name}-retry-${Date.now()}`.slice(0, 52),
-          resource_kind: "job",
-          scriptContent: "",
-          spec: item.raw.spec,
-        });
-      } else {
-        await api.relaunchCRD(item.clusterId, item.name, item.namespace);
-      }
+      await api.relaunchCRD(item.clusterId, item.name, item.namespace, item.resourceKind);
       setNotice(copy.createdSuccess);
       await loadAll();
     } catch (reason) {
@@ -389,12 +385,7 @@ export default function TestsWorkspacePage() {
   const runScheduleNow = async (item: ScheduleViewModel) => {
     if (!canEdit) return;
     try {
-      await api.createCRD(item.clusterId, item.namespace, {
-        name: `${item.name}-run-${Date.now()}`.slice(0, 52),
-        resource_kind: "job",
-        scriptContent: "",
-        spec: item.raw.spec,
-      });
+      await api.relaunchCRD(item.clusterId, item.name, item.namespace, "CronJob");
       setNotice(copy.createdSuccess);
       await loadAll();
     } catch (reason) {
@@ -470,14 +461,7 @@ export default function TestsWorkspacePage() {
   const saveSchedule = async () => {
     if (!editSchedule || editCron.trim().split(/\s+/).length !== 5) return;
     try {
-      await api.createCRD(editSchedule.clusterId, editSchedule.namespace, {
-        name: editSchedule.name,
-        resource_kind: "cronjob",
-        active: editSchedule.active,
-        cronExpression: editCron.trim(),
-        scriptContent: "",
-        spec: editSchedule.raw.spec,
-      });
+      await api.editBatchCronJob(editSchedule.clusterId, editSchedule.name, editSchedule.namespace, editCron.trim());
       setEditSchedule(null);
       await loadAll();
     } catch (reason) {
@@ -604,7 +588,10 @@ export default function TestsWorkspacePage() {
           </button>
           <button
             type="button"
-            onClick={loadAll}
+            onClick={() => {
+              if (tab === "history") setHistoryRefresh((current) => current + 1);
+              else void loadAll();
+            }}
             className="rounded-xl border border-slate-800 p-2 text-slate-400 hover:text-white"
             aria-label={copy.refresh}
           >
@@ -652,6 +639,7 @@ export default function TestsWorkspacePage() {
         {(
           [
             ["executions", copy.executions, Activity],
+            ["history", getExecutionHistoryCopy(lang).history, History],
             ["schedules", copy.schedules, CalendarClock],
             ["scripts", copy.scripts, Code2],
           ] as const
@@ -669,7 +657,11 @@ export default function TestsWorkspacePage() {
         ))}
       </nav>
 
-      {tab !== "scripts" && tableFilters}
+      {(tab === "executions" || tab === "schedules") && tableFilters}
+
+      {tab === "history" && (
+        <ExecutionHistory key={historyRefresh} language={lang} clusterName={clusterName} />
+      )}
 
       {tab === "executions" && (
         <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/20">
@@ -1303,6 +1295,7 @@ export default function TestsWorkspacePage() {
                     type="button"
                     onClick={() =>
                       requestDelete({
+                        resourceKind: "CronJob",
                         clusterId: actionMenu.item.clusterId,
                         name: actionMenu.item.name,
                         namespace: actionMenu.item.namespace,

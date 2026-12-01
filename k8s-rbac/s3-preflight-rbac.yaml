@@ -1,0 +1,24 @@
+# Apply only where S3 payloads have been explicitly enabled.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stratos-s3-preflight
+  namespace: __TARGET_NAMESPACE__
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stratos-s3-preflight
+  namespace: __TARGET_NAMESPACE__
+subjects:
+  - kind: ServiceAccount
+    name: k6-stratum-portal-sa
+    namespace: k6-stratum-portal
+roleRef:
+  kind: Role
+  name: stratos-s3-preflight
+  apiGroup: rbac.authorization.k8s.io

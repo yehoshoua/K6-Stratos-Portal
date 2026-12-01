@@ -1,66 +1,45 @@
-# ==============================================================================
-# PORTAL BACKEND RBAC CONFIGURATION (k6-stratum-portal)
-# ==============================================================================
-# This configuration restricts the portal's cluster-wide privileges to read-only
-# discovery of namespaces and lease management. All resource creation/modification
-# privileges are scoped strictly to allowed target namespaces.
-
-# 1. Global Read-Only ClusterRole for Namespace Discovery & HA Coordination
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+# Apply once per explicitly approved test namespace.
+apiVersion: v1
+kind: ServiceAccount
 metadata:
-  name: k6-stratum-portal-global-role
-rules:
-  # Allows the portal backend to discover and list namespaces to filter those
-  # labeled with 'k6s=enable' or 'k6s=enabled'
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    verbs: ["get", "list", "watch"]
-  # Required for backend leader election when scaled to >1 replica
-  - apiGroups: ["coordination.k8s.io"]
-    resources: ["leases"]
-    verbs: ["get", "create", "update", "patch"]
+  name: stratos-load-runner
+  namespace: __TARGET_NAMESPACE__
+automountServiceAccountToken: false
 ---
-# 2. Global ClusterRoleBinding linking the portal's ServiceAccount
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: k6-stratum-portal-global-binding
-subjects:
-  - kind: ServiceAccount
-    name: k6-stratum-portal-sa
-    namespace: k6-stratum-portal
-roleRef:
-  kind: ClusterRole
-  name: k6-stratum-portal-global-role
-  apiGroup: rbac.authorization.k8s.io
----
-# 3. Namespace-Specific Role (Deploy inside EACH target namespace labeled 'k6s=enable')
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: k6-portal-namespace-control
-  namespace: __TARGET_NAMESPACE__ # Replace with your target namespace (e.g. staging, testing)
+  namespace: __TARGET_NAMESPACE__
 rules:
-  # Permissions to manage K6 Custom Resources (TestRun) locally
   - apiGroups: ["k6.io"]
     resources: ["k6s", "testruns"]
-    verbs: ["get", "list", "watch", "create", "delete", "update", "patch"]
-  # Permissions to manage ConfigMaps containing test scripts locally
+    verbs: ["get", "list", "create", "delete"]
   - apiGroups: [""]
     resources: ["configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    verbs: ["get", "list", "create", "update", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "create", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "serviceaccounts"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods"]
+    verbs: ["get"]
 ---
-# 4. Namespace-Specific RoleBinding for the Portal Backend
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: k6-portal-namespace-control-binding
-  namespace: __TARGET_NAMESPACE__ # Replace with your target namespace (e.g. staging, testing)
+  namespace: __TARGET_NAMESPACE__
 subjects:
   - kind: ServiceAccount
     name: k6-stratum-portal-sa
-    namespace: k6-stratum-portal # Portal SA namespace remains k6-stratum-portal
+    namespace: k6-stratum-portal
 roleRef:
   kind: Role
   name: k6-portal-namespace-control

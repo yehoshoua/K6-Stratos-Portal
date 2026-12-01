@@ -29,28 +29,31 @@ func TestNamespaceDiscoveryLabelsScopesAndErrors(t *testing.T) {
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "unlabelled"}},
 	)
 	s.clientCache["discovery"] = &k8s.EKSClusterClient{Clientset: client}
-	request := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", "/api/k8s/clusters/discovery/namespaces", nil)
+	request := func(query string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/k8s/clusters/discovery/namespaces"+query, nil)
 		r.SetPathValue("id", "discovery")
 		r.Header.Set("X-User-Role", "administrator")
 		w := httptest.NewRecorder()
 		s.handleListNamespaces(w, r)
 		return w
 	}
-	w := request()
+	w := request("?discover=true")
 	if w.Code != 200 || w.Body.String() != "[\"both\",\"canonical\",\"legacy\"]\n" {
 		t.Fatalf("discovery: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(""); w.Code != 200 || w.Body.String() != "[]\n" {
+		t.Fatalf("unconfigured destinations exposed: %d %s", w.Code, w.Body.String())
 	}
 	c.Namespaces = "legacy"
 	if err := s.db.SaveCluster(c); err != nil {
 		t.Fatal(err)
 	}
-	w = request()
+	w = request("")
 	if w.Code != 200 || w.Body.String() != "[\"legacy\"]\n" {
 		t.Fatalf("allowlist ignored: %d %s", w.Code, w.Body.String())
 	}
 	client.PrependReactor("list", "namespaces", func(ktesting.Action) (bool, runtime.Object, error) { return true, nil, errors.New("forbidden") })
-	w = request()
+	w = request("")
 	if w.Code != 502 {
 		t.Fatalf("failure hidden as empty success: %d %s", w.Code, w.Body.String())
 	}

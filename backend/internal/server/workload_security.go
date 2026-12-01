@@ -16,17 +16,18 @@ import (
 )
 
 type workloadRequest struct {
-	Name            string                 `json:"name"`
-	ScriptContent   string                 `json:"scriptContent"`
-	Schedule        bool                   `json:"schedule"`
-	CronExpression  string                 `json:"cronExpression"`
-	ResourceKind    string                 `json:"resource_kind"`
-	Active          *bool                  `json:"active"`
-	Spec            map[string]interface{} `json:"spec"`
-	ValidationRunID string                 `json:"validation_run_id"`
-	DatasetFiles    []string               `json:"datasetFiles"`
-	PayloadVersion  int                    `json:"payloadVersion,omitempty"`
-	Payloads        []testPayload          `json:"payloads,omitempty"`
+	UseDefaultOutput bool                   `json:"useDefaultOutput,omitempty"`
+	Name             string                 `json:"name"`
+	ScriptContent    string                 `json:"scriptContent"`
+	Schedule         bool                   `json:"schedule"`
+	CronExpression   string                 `json:"cronExpression"`
+	ResourceKind     string                 `json:"resource_kind"`
+	Active           *bool                  `json:"active"`
+	Spec             map[string]interface{} `json:"spec"`
+	ValidationRunID  string                 `json:"validation_run_id"`
+	DatasetFiles     []string               `json:"datasetFiles"`
+	PayloadVersion   int                    `json:"payloadVersion,omitempty"`
+	Payloads         []testPayload          `json:"payloads,omitempty"`
 }
 
 func (s *Server) storedCluster(id string) *database.ClusterConfig {
@@ -83,11 +84,6 @@ func (s *Server) workloadSubject(ctx context.Context, clusterID, namespace strin
 	if payload.DatasetFiles == nil {
 		payload.DatasetFiles = []string{}
 	}
-	if runner, ok := payload.Spec["runner"].(map[string]interface{}); ok {
-		if image, ok := runner["image"].(string); ok {
-			runner["image"] = resolveClusterImage(image, c)
-		}
-	}
 	script := payload.ScriptContent
 	if script == "" {
 		if specScript, ok := payload.Spec["script"].(map[string]interface{}); ok {
@@ -101,8 +97,8 @@ func (s *Server) workloadSubject(ctx context.Context, clusterID, namespace strin
 					}
 					if !mock {
 						configMap, err := client.Clientset.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
-						if err != nil {
-							return guardian.Subject{}, fmt.Errorf("cannot validate referenced script")
+						if err != nil || !managedResource(configMap) {
+							return guardian.Subject{}, fmt.Errorf("cannot validate an unapproved ConfigMap script")
 						}
 						script = configMap.Data[file]
 						if script == "" {

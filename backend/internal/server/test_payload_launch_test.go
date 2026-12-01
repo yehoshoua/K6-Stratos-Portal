@@ -57,7 +57,8 @@ func TestLaunchWithMixedPayloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, mux := securityServer(t)
-	t.Setenv("STRATOS_S3_PAYLOAD_IMAGE", "approved-image")
+	t.Setenv("STRATOS_S3_PAYLOAD_IMAGE", defaultRunnerImage)
+	t.Setenv("STRATOS_RUNNER_GRANTS", `[{"cluster":"allowed","namespace":"qa","serviceAccount":"runner"}]`)
 	t.Setenv("STRATOS_S3_PAYLOAD_GRANTS", `[{"workspace":"default","cluster":"allowed","namespace":"qa","serviceAccount":"runner","bucket":"fixtures","region":"eu-west-1","prefix":"data/","owner":"123456789012"}]`)
 	s.payloadMetadataClient = func(context.Context, *ClusterConfig, string) (s3MetadataClient, error) {
 		return s3HeadFunc(func(*s3.HeadObjectInput) (*s3.HeadObjectOutput, error) {

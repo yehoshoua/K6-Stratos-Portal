@@ -1,25 +1,25 @@
-# Graph Report - k6-stratos-portal  (2026-11-30)
+# Graph Report - k6-stratos-portal  (2026-12-01)
 
 ## Corpus Check
-- 412 files · ~270,250 words
+- 427 files · ~285,276 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 2572 nodes · 3985 edges · 277 communities (188 shown, 52 thin omitted)
-- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 158 edges (avg confidence: 0.85)
+- 2733 nodes · 4444 edges · 281 communities (189 shown, 54 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 280 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `d3bedaf8`
+- Built from commit: `b0e6a0e3`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - Subject
 - Template Catalog
-- net/http.Request
+- Server
 - api.ts
-- net/http.ResponseWriter
+- Server
 - .runScheduleTestRun
 - Issue tracker: GitHub
 - DB
@@ -27,7 +27,7 @@
 - Triage
 - K6TestWizard.tsx
 - crds/page.tsx
-- usePreferences
+- PreferencesContext.tsx
 - teach/SKILL.md
 - compilerOptions
 - Process
@@ -37,23 +37,23 @@
 - time.Time
 - DB
 - NewServer
-- .registerRoutes
-- PreferencesContext.tsx
+- hasScope
+- colorContrast.ts
 - Codebase Design
 - normalizeEnvironment
-- fakeAddonAPI
+- context.Context
 - ADDED Requirements
 - During the session
 - ADDED Requirements
 - HTML Report Format
 - template.sh
-- securityServer
+- testing.T
 - .Close
 - ADDED Requirements
-- testing.T
-- AuthService
-- .authorizeRequest
-- Server
+- inspectClusterAddons
+- User
+- workspaceID
+- net/http.ResponseWriter
 - devDependencies
 - ADDED Requirements
 - Ask Matt
@@ -64,18 +64,18 @@
 - Requirement: UI section renaming
 - ADDED Requirements
 - K6 Stratos
-- discovery/discovery.go
+- .enrichClusterMetadata
 - Steps
 - Test-Driven Development
 - Process
 - writing-for-agents/SKILL.md
 - testruns.go
-- SimpleTestSteps.tsx
+- Constats et corrections
 - Decisions
 - Steps
 - Example tasks
 - wayfinder/SKILL.md
-- context.Context
+- Execution
 - redesign-test-wizard-payloads/design.md
 - ADDED Requirements
 - user-self-service-tokens/design.md
@@ -87,9 +87,9 @@
 - Runners
 - The types
 - MetricsService
-- NewServer
+- ⚙️ Environment Variables
 - .cursor/skills/openspec-explore/SKILL.md
-- .prepareS3Payloads
+- .handleCreateCRD
 - ✅ Completed Improvements
 - Code Improvements Implementation Report
 - ADDED Requirements
@@ -98,11 +98,11 @@
 - Migrate to Shoehorn
 - AWS Cross-Account EKS Cluster Auto-Discovery
 - Config
-- TestReadOnlyMetricsDoNotCreateSLAAlerts
+- testAPI
 - commands/opsx-explore.md
 - clusters/page.tsx
-- guidedTest.ts
-- usePodLabels.ts
+- .workloadSubject
+- s3PayloadMounts
 - Requirement: Edit existing schedule
 - xk6-use-case-templates/tasks.md
 - ⚙️ Settings
@@ -110,11 +110,11 @@
 - Scaffold Exercises
 - software-factory/SKILL.md
 - to-spec/SKILL.md
-- testAPI
+- rateLimiter
 - .handleSaveAppearanceSettings
 - scripts
-- NewMetricsService
-- PaletteEditorModal.tsx
+- DB
+- deterministicGuard
 - Code Improvements - Usage Guide & Recommendations
 - Decisions
 - redesign-test-wizard-payloads/tasks.md
@@ -151,16 +151,16 @@
 - chief-of-staff/SKILL.md
 - Sections
 - writing-beats/SKILL.md
-- HashPassword
+- sanitizedRunDefaults
 - setupTestServer
-- .authorizeMetricQuery
+- net/http.Request
 - K6 Stratos Integration
 - PreflightPanel.tsx
 - Requirement: Product name is displayed as K6 Stratos
 - loop-me/SKILL.md
 - Reference
 - aws-eks-discovery/discovery.go
-- API
+- compareExecutionMetrics
 - .clusterAWSConfig
 - k6-stratos-rename/design.md
 - run-defaults-overrides/design.md
@@ -171,9 +171,9 @@
 - hitl-loop.template.sh
 - GLOSSARY.md Format
 - writing-fragments/SKILL.md
-- TestMetricQueryValidation
-- User
-- s3_payload_preflight_test.go
+- .QueryExecutionMetrics
+- verifyS3PayloadAccess
+- .prepareS3Payloads
 - eventbridge-put-events.js
 - kinesis-put.js
 - kms-encrypt.js
@@ -208,18 +208,17 @@
 - 🔐 Authentication & RBAC
 - Workspace Rules - K6 Stratos Portal
 - ClusterConfig
-- database.go
+- .GetWorkspaceUsers
 - fleet.go
 - rollout-under-load.js
 - auth-jwt.js
 - check-pod-readiness.js
 - wait-rollout.js
 - loki-push.js
-- NewBedrockInvoker
 - proxy.ts
 - 2. **Backend API Improvements**
 - Guided HTTP tests and read-only MCP
-- 🚀 Deployment
+- approvedBatchPod
 - AGENTS.md
 - block-dangerous-git.sh
 - implement-spec/SKILL.md
@@ -253,20 +252,24 @@
 - vitest.config.ts
 - build-mcp.sh
 - k6-bedrock-dashboard/backend
-- k6 test wizard payloads
-- .handleS3PayloadPreflight
+- Roll out the S01–S05 security changes
+- TestBootstrapRequiresExplicitPasswordAndPreservesExistingUsers
+- SSOConfig
+- TestLocalContextAccountIDUsesRegisteredCluster
+- TestAccountIDFromARN
+- stampHistoryFixture
 
 ## God Nodes (most connected - your core abstractions)
 1. `DB` - 64 edges
-2. `Server` - 58 edges
+2. `Server` - 60 edges
 3. `usePreferences()` - 45 edges
-4. `WizardForm()` - 32 edges
-5. `Server` - 27 edges
-6. `securityServer()` - 25 edges
-7. `K6 Stratos Enterprise Control Plane - Architecture & Specification` - 23 edges
-8. `Subject` - 20 edges
-9. `DB` - 17 edges
-10. `securityRequest()` - 17 edges
+4. `securityServer()` - 31 edges
+5. `WizardForm()` - 31 edges
+6. `Server` - 27 edges
+7. `securityRequest()` - 23 edges
+8. `K6 Stratos Enterprise Control Plane - Architecture & Specification` - 23 edges
+9. `EKSClusterClient` - 22 edges
+10. `managedResource()` - 22 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `TestBootstrapRequiresExplicitPasswordAndPreservesExistingUsers()` --calls--> `InitDB()`  [INFERRED]
@@ -275,15 +278,15 @@
   backend/internal/database/bootstrap_test.go → backend/internal/database/database.go
 - `TestMCPProtocolReadOnlyAndAuthorization()` --calls--> `NewServer()`  [INFERRED]
   backend/internal/mcpserver/server_test.go → backend/internal/mcpserver/server.go
-- `inspectClusterAddons()` --calls--> `isNewerOrEqual()`  [INFERRED]
-  backend/internal/server/cluster_addons.go → backend/internal/server/testruns.go
-- `TestResolveAWSAccountIDFromARN()` --calls--> `resolveAWSAccountIDFromARN()`  [INFERRED]
-  backend/internal/server/clusters_account_test.go → backend/internal/server/ecr.go
+- `scopeMatchesCluster()` --calls--> `normalizeEnvironment()`  [INFERRED]
+  backend/internal/server/access.go → backend/internal/server/abac.go
+- `approvedStoredS3Payloads()` --calls--> `workspaceID()`  [INFERRED]
+  backend/internal/server/batch_actions.go → backend/internal/server/access.go
 
 ## Import Cycles
 - None detected.
 
-## Communities (277 total, 52 thin omitted)
+## Communities (281 total, 54 thin omitted)
 
 ### Community 0 - "Subject"
 Cohesion: 0.07
@@ -293,21 +296,21 @@ Nodes (34): orNone(), parseAgentVerdict(), runAgent(), severityFromAgent(), valu
 Cohesion: 0.05
 Nodes (38): AWS jslibs 0.14.0 (bundled), Base, Not included, rem-apps/xk6 Image Capabilities, Verify extensions in a running pod, xk6 extensions (Go), AWS credentials, Environment variables on TestRun (+30 more)
 
-### Community 2 - "net/http.Request"
-Cohesion: 0.08
-Nodes (6): Server, Server, Server, k8s.io/api/batch/v1.CronJob, k8s.io/api/batch/v1.Job, net/http.Request
+### Community 2 - "Server"
+Cohesion: 0.11
+Nodes (14): Server, isOwnedCronJobRun(), managedLabels(), managedResource(), ownedResourceError(), ownedResourceOptions(), ownedRunnerJob(), ownedRunnerPod() (+6 more)
 
 ### Community 3 - "api.ts"
-Cohesion: 0.08
-Nodes (29): MetricsPage(), ADMIN_ONLY_TABS, SettingsPage(), SettingsTab, localClusterName(), LocalContext, LocalContextPicker(), sortLocalContexts() (+21 more)
+Cohesion: 0.06
+Nodes (38): MetricsPage(), ADMIN_ONLY_TABS, SettingsPage(), SettingsTab, localClusterName(), LocalContext, LocalContextPicker(), sortLocalContexts() (+30 more)
 
-### Community 4 - "net/http.ResponseWriter"
-Cohesion: 0.09
-Nodes (8): writeJSON(), Server, clientIP(), ClusterConfig, Server, net/http.Handler, net/http.ResponseWriter, sync.RWMutex
+### Community 4 - "Server"
+Cohesion: 0.07
+Nodes (10): NewMetricsService(), VerifyInfluxDBConnection(), clientIP(), publicInfluxConfig(), ClusterConfig, Server, NewServer(), net/http.Handler (+2 more)
 
 ### Community 5 - ".runScheduleTestRun"
-Cohesion: 0.09
-Nodes (24): newTTLCache(), newRateLimiter(), applyConfigMap(), buildTestRunNames(), defaultEcrDomain(), ensureDomainSeparator(), Server, isRetryable() (+16 more)
+Cohesion: 0.16
+Nodes (15): applyConfigMap(), buildTestRunNames(), defaultEcrDomain(), ensureDomainSeparator(), Server, isRetryable(), resolveClusterImage(), sanitizeDNSLabel() (+7 more)
 
 ### Community 6 - "Issue tracker: GitHub"
 Cohesion: 0.06
@@ -318,24 +321,24 @@ Cohesion: 0.11
 Nodes (5): DB, InfluxConfig, TestSchedule, APIToken, database/sql.DB
 
 ### Community 8 - "tests/page.tsx"
-Cohesion: 0.13
-Nodes (29): ActionMenuState, ConfigMapItem, dateLabel(), DeleteTarget, DrawerTab, statusStyles, TestsWorkspacePage(), WorkspaceTab (+21 more)
+Cohesion: 0.07
+Nodes (53): ActionMenuState, ConfigMapItem, dateLabel(), DeleteTarget, DrawerTab, statusStyles, TestsWorkspacePage(), WorkspaceTab (+45 more)
 
 ### Community 9 - "Triage"
 Cohesion: 0.06
 Nodes (29): Bad agent brief, Behavioral, not procedural, Complete acceptance criteria, Durability over precision, Examples, Explicit scope boundaries, Good agent brief (bug), Good agent brief (enhancement) (+21 more)
 
 ### Community 10 - "K6TestWizard.tsx"
-Cohesion: 0.08
-Nodes (46): ActionDefinition, chaosChoices, getTestActions(), inlineSize(), K6TestWizard(), K6TestWizardProps, SchedulePreset, TEST_ACTIONS (+38 more)
+Cohesion: 0.07
+Nodes (59): ActionDefinition, chaosChoices, getTestActions(), inlineSize(), K6TestWizardProps, SchedulePreset, TEST_ACTIONS, apiMock (+51 more)
 
 ### Community 11 - "crds/page.tsx"
 Cohesion: 0.14
 Nodes (25): cleanK8sObject(), CRDsPage(), jsonToYaml(), buildCrdPayload(), findTemplateForWorkload(), sanitizeK8sName(), SchedulesPage(), EcrCheck (+17 more)
 
-### Community 12 - "usePreferences"
-Cohesion: 0.09
-Nodes (28): geistMono, geistSans, metadata, LoginPage(), BASE_ITEMS, CommandPalette(), PaletteItem, GuidedHTTPForm() (+20 more)
+### Community 12 - "PreferencesContext.tsx"
+Cohesion: 0.07
+Nodes (40): geistMono, geistSans, metadata, LoginPage(), DashboardPage(), BASE_ITEMS, CommandPalette(), PaletteItem (+32 more)
 
 ### Community 13 - "teach/SKILL.md"
 Cohesion: 0.07
@@ -350,8 +353,8 @@ Cohesion: 0.07
 Nodes (25): 1. State the question, 2. Isolate the logic in a portable module, 3. Build the shareable HTML file, 4. Hand it over, 5. Capture the answer and the prototype, Anti-patterns, Logic Prototype, Process (+17 more)
 
 ### Community 16 - "CombinedTestForm.tsx"
-Cohesion: 0.13
-Nodes (24): actionDetails, actionLabels, allActions, chaosActions, CombinedTestForm(), Discovery, isValidUrl(), Props (+16 more)
+Cohesion: 0.09
+Nodes (32): actionDetails, actionLabels, allActions, chaosActions, CombinedTestForm(), Discovery, isValidUrl(), Props (+24 more)
 
 ### Community 17 - "k8s.go"
 Cohesion: 0.16
@@ -362,36 +365,36 @@ Cohesion: 0.07
 Nodes (26): 1. Create Test Definition Payload (`POST /api/v1/tests`), 2. Generate API Token Payload (`POST /api/v1/tokens`), A. Executive Summary, B. Assumptions, C. High-Level Architecture, D. Detailed Component Architecture, E. Identity and Access Model, F. Internal User Management Model (+18 more)
 
 ### Community 19 - "time.Time"
-Cohesion: 0.13
-Nodes (7): DB, UserScope, AuditLog, GuardianPolicy, ValidationFinding, ValidationRun, time.Time
+Cohesion: 0.12
+Nodes (8): DB, UserScope, scopeMatchesCluster(), AuditLog, GuardianPolicy, ValidationFinding, ValidationRun, time.Time
 
 ### Community 20 - "DB"
 Cohesion: 0.13
 Nodes (11): DB, higherWorkspaceRole(), isValidWorkspaceRole(), normalizeIDPGroup(), TestHigherWorkspaceRole(), TestIsValidWorkspaceRole(), TestNormalizeIDPGroup(), TestWorkspaceRoleRank() (+3 more)
 
 ### Community 21 - "NewServer"
-Cohesion: 0.19
-Nodes (15): checkID(), checkTarget(), API, API, NewServer(), safeWorkload(), encoding/json.RawMessage, github.com/modelcontextprotocol/go-sdk/mcp.Server (+7 more)
-
-### Community 22 - ".registerRoutes"
-Cohesion: 0.16
-Nodes (7): hasScope(), intersectScopes(), scopesForRole(), validScopesForRole(), Server, net/http.HandlerFunc, net/http.ServeMux
-
-### Community 23 - "PreferencesContext.tsx"
 Cohesion: 0.13
-Nodes (25): ALLOWED_PALETTE_IDS, allowedLanguageSet, allowedPaletteSet, allowedThemeSet, FALLBACK_LANGUAGE, FALLBACK_PALETTE_ID, FALLBACK_THEME, isBuiltinPaletteId() (+17 more)
+Nodes (20): main(), checkID(), checkTarget(), API, API, API, NewServer(), safeWorkload() (+12 more)
+
+### Community 22 - "hasScope"
+Cohesion: 0.23
+Nodes (6): hasScope(), intersectScopes(), scopesForRole(), validScopesForRole(), net/http.HandlerFunc, net/http.ServeMux
+
+### Community 23 - "colorContrast.ts"
+Cohesion: 0.36
+Nodes (9): defaultPalettes, contrastRatio(), hex(), luminance(), mixColor(), PaletteContrastColors, paletteContrastVariables(), readableColor() (+1 more)
 
 ### Community 24 - "Codebase Design"
 Cohesion: 0.09
 Nodes (21): 1. In-process, 2. Local-substitutable, 3. Remote but owned (Ports & Adapters), 4. True external (Mock), Deepening, Dependency categories, Seam discipline, Testing strategy: replace, don't layer (+13 more)
 
 ### Community 25 - "normalizeEnvironment"
-Cohesion: 0.25
-Nodes (5): GetLocalContexts(), normalizeEnvironment(), scopeMatchesCluster(), Server, resolveAWSAccountIDFromARN()
+Cohesion: 0.29
+Nodes (4): GetLocalContexts(), normalizeEnvironment(), Server, resolveAWSAccountIDFromARN()
 
-### Community 26 - "fakeAddonAPI"
-Cohesion: 0.14
-Nodes (10): github.com/aws/aws-sdk-go-v2/service/eks.DescribeAddonInput, github.com/aws/aws-sdk-go-v2/service/eks.DescribeAddonOutput, github.com/aws/aws-sdk-go-v2/service/eks.DescribeAddonVersionsInput, github.com/aws/aws-sdk-go-v2/service/eks.DescribeAddonVersionsOutput, github.com/aws/aws-sdk-go-v2/service/eks.DescribeClusterInput, github.com/aws/aws-sdk-go-v2/service/eks.DescribeClusterOutput, github.com/aws/aws-sdk-go-v2/service/eks.ListAddonsInput, github.com/aws/aws-sdk-go-v2/service/eks.ListAddonsOutput (+2 more)
+### Community 26 - "context.Context"
+Cohesion: 0.11
+Nodes (16): NewBedrockInvoker(), Run(), runStandalone(), context.Context, github.com/aws/aws-sdk-go-v2/service/bedrockruntime.Client, github.com/aws/aws-sdk-go-v2/service/eks.DescribeAddonInput, github.com/aws/aws-sdk-go-v2/service/eks.DescribeAddonOutput, github.com/aws/aws-sdk-go-v2/service/eks.DescribeAddonVersionsInput (+8 more)
 
 ### Community 27 - "ADDED Requirements"
 Cohesion: 0.08
@@ -413,33 +416,33 @@ Nodes (18): Call-graph collapse, Candidate card, Cross-section (good for layered
 Cohesion: 0.22
 Nodes (18): ask(), ask_secret(), banner(), _clear(), _existing(), finish(), note(), open_url() (+10 more)
 
-### Community 32 - "securityServer"
-Cohesion: 0.23
-Nodes (22): TestS3PreflightRejectsUnauthorizedTargetsBeforeCreatingPods(), Server, securityRequest(), securityServer(), sessionFor(), TestSecurityAllNamespacesUsesOnlyAllowedNamespaces(), TestSecurityAnonymousSSODisabledAndSecretsRedacted(), TestSecurityClusterWorkspaceAndNamespaceAccess() (+14 more)
+### Community 32 - "testing.T"
+Cohesion: 0.19
+Nodes (32): TestExecutionComparisonToleranceBoundaries(), TestExecutionHistoryComparisonAndScope(), assertExecutionHistoryStatus(), Server, TestRunDefaultsAreRestrictedAndLegacyLiteralsAreEncrypted(), TestRunnerPolicyRejectsUnapprovedLaunchOptions(), TestScopedCronJobActionsPreserveStoredSettings(), TestScopedJobLaunchLogsAndStop() (+24 more)
 
 ### Community 33 - ".Close"
-Cohesion: 0.34
-Nodes (3): K6Template, InitDB(), scanK6Template()
+Cohesion: 0.23
+Nodes (4): K6Template, InitDB(), scanK6Template(), TestAlert
 
 ### Community 34 - "ADDED Requirements"
 Cohesion: 0.11
 Nodes (18): ADDED Requirements, Requirement: Consumers filter templates by compatible type, Requirement: Every template has a type discriminator, Requirement: Legacy templates are migrated, Requirement: Parallelism is type-restricted, Requirement: Settings UI shows type-specific forms, Requirement: Shared template fields across all types, Scenario: CRDs page template picker (+10 more)
 
-### Community 35 - "testing.T"
-Cohesion: 0.17
-Nodes (13): TestBootstrapRequiresExplicitPasswordAndPreservesExistingUsers(), TestSSOAccountWriteCannotOverwriteLocalOrOtherIdentity(), inspectClusterAddons(), TestInspectClusterAddonsEmptyAndDegraded(), TestInspectClusterAddonsFailsClosed(), TestInspectClusterAddonsUsesLivePaginatedCatalog(), TestLocalContextAccountIDUsesRegisteredCluster(), TestResolveAWSAccountIDFromARN() (+5 more)
+### Community 35 - "inspectClusterAddons"
+Cohesion: 0.39
+Nodes (6): inspectClusterAddons(), TestInspectClusterAddonsEmptyAndDegraded(), TestInspectClusterAddonsFailsClosed(), TestInspectClusterAddonsUsesLivePaginatedCatalog(), addonAPI, ClusterAddonInfo
 
-### Community 36 - "AuthService"
-Cohesion: 0.24
-Nodes (6): Claims, AuthService, isBcryptHash(), legacySHA256Hash(), NewAuthService(), jwt.MapClaims
+### Community 36 - "User"
+Cohesion: 0.19
+Nodes (7): Claims, AuthService, isBcryptHash(), legacySHA256Hash(), NewAuthService(), User, jwt.MapClaims
 
-### Community 37 - ".authorizeRequest"
-Cohesion: 0.23
-Nodes (7): containsString(), Server, isAdmin(), requiredTokenScope(), workspaceID(), writeRequest(), Server
+### Community 37 - "workspaceID"
+Cohesion: 0.27
+Nodes (5): containsString(), Server, requiredTokenScope(), workspaceID(), writeRequest()
 
-### Community 38 - "Server"
-Cohesion: 0.16
-Nodes (5): getPathParams(), getUserInfo(), isValidRole(), Server, UserInfo
+### Community 38 - "net/http.ResponseWriter"
+Cohesion: 0.10
+Nodes (13): HashPassword(), writeJSON(), getPathParams(), getUserInfo(), Server, isValidRole(), writeCodedError(), Server (+5 more)
 
 ### Community 39 - "devDependencies"
 Cohesion: 0.12
@@ -455,7 +458,7 @@ Nodes (14): Phase boundaries, Primary and secondary sources, The five options, T
 
 ### Community 42 - "K6StagesVisualEditor.tsx"
 Cohesion: 0.12
-Nodes (24): handleK6EditorMount(), K6ScriptEditor(), K6ScriptEditorProps, MonacoEditor, CHART, DragState, formatDurationToken(), formatSeconds() (+16 more)
+Nodes (25): handleK6EditorMount(), K6ScriptEditor(), K6ScriptEditorProps, MonacoEditor, CHART, DragState, formatDurationToken(), formatSeconds() (+17 more)
 
 ### Community 43 - "dependencies"
 Cohesion: 0.13
@@ -478,12 +481,12 @@ Cohesion: 0.13
 Nodes (14): ADDED Requirements, Requirement: Scheduled TestRun naming, Requirement: TestRun template deploys k6.io TestRun CRD, Requirement: TestRun template may embed a portal-managed schedule, Requirement: TestRun template requires parallelism, Requirement: TestRun template supports ConfigMap provisioning, Scenario: Deploy TestRun from template, Scenario: Disable embedded schedule (+6 more)
 
 ### Community 48 - "K6 Stratos"
-Cohesion: 0.13
-Nodes (14): 🗺️ Architecture Overview, Backend (`backend/`), Build & type-check, Component Summary, ⚙️ Environment Variables, Frontend (`frontend/`), K6 Stratos, 📄 License (+6 more)
+Cohesion: 0.14
+Nodes (14): 🗺️ Architecture Overview, Build & type-check, Component Summary, 🚀 Deployment, K6 Stratos, 📄 License, 🔧 Local Development, Option 1 — Docker Compose (Local / Single Node) (+6 more)
 
-### Community 49 - "discovery/discovery.go"
-Cohesion: 0.22
-Nodes (14): AccountIDFromARN(), DiscoverEKSClusters(), DiscoveryExternalID(), DiscoveryRoleARN(), DiscoveryRoleName(), LookupClusterAWSAccount(), ParseAWSAccountsEnv(), TestAccountIDFromARN() (+6 more)
+### Community 49 - ".enrichClusterMetadata"
+Cohesion: 0.12
+Nodes (22): AccountIDFromARN(), DiscoverEKSClusters(), DiscoveryExternalID(), DiscoveryRoleARN(), DiscoveryRoleName(), LookupClusterAWSAccount(), ParseAWSAccountsEnv(), TestAccountIDFromARN() (+14 more)
 
 ### Community 50 - "Steps"
 Cohesion: 0.15
@@ -505,9 +508,9 @@ Nodes (11): Context pointers, Information hierarchy, Leading words, Invocation, 
 Cohesion: 0.19
 Nodes (10): extractNumber(), ClusterConfig, isAmazonEKSAPIEndpoint(), isEKSManaged(), isNewerOrEqual(), TestIsAmazonEKSAPIEndpoint(), TestIsNewerOrEqual(), TestNamespaceLabelSelector() (+2 more)
 
-### Community 55 - "SimpleTestSteps.tsx"
-Cohesion: 0.19
-Nodes (10): DashboardPage(), Props, StatusBadge(), StatusBadgeProps, StatusTone, TONE_CLASSES, ClusterConfig, FleetSummary (+2 more)
+### Community 55 - "Constats et corrections"
+Cohesion: 0.11
+Nodes (18): Audit de sécurité de K6 Stratos, Constats et corrections, Frontières de confiance, Résultats des vérifications, S01 · Élevée · Les droits Kubernetes du portail dépassent les namespaces autorisés, S02 · Élevée · L’identité et l’image d’un runner doivent être contraintes à l’admission, S03 · Élevée en namespace partagé · Des opérations visent les ressources par nom, S04 · Élevée si des secrets y sont saisis · Les paramètres globaux exposent des valeurs littérales (+10 more)
 
 ### Community 56 - "Decisions"
 Cohesion: 0.15
@@ -525,9 +528,9 @@ Nodes (12): Example tasks, Failed automated reviews sit unfixed, Migrating to a 
 Cohesion: 0.17
 Nodes (11): Chart the map, Fog of war, Invocation, Out of scope, Plan, don't do, Refer by name, The Map, The map body (+3 more)
 
-### Community 60 - "context.Context"
-Cohesion: 0.20
-Nodes (11): LocalContextInfo, Run(), runStandalone(), parseRegion(), accountIDFromARN(), ClusterConfig, Server, localContextAccountID() (+3 more)
+### Community 60 - "Execution"
+Cohesion: 0.17
+Nodes (10): DB, Execution, ExecutionTarget, scanExecution(), configuredHistoryNamespace(), executionID(), executionRecord(), Server (+2 more)
 
 ### Community 61 - "redesign-test-wizard-payloads/design.md"
 Cohesion: 0.17
@@ -570,20 +573,20 @@ Cohesion: 0.18
 Nodes (10): 1. Git-host tracker, 2. Agent-native dev tracker, 3. Open-source dev tracker, 4. General work tool, 5. Repo-native tracker, 6. Build-your-own, Durable gotchas, Researching further (+2 more)
 
 ### Community 71 - "MetricsService"
-Cohesion: 0.33
+Cohesion: 0.32
 Nodes (4): MetricsService, TestMetricPoint, TestRunSummary, github.com/influxdata/influxdb-client-go/v2.Client
 
-### Community 72 - "NewServer"
-Cohesion: 0.22
-Nodes (7): deterministicGuard(), decodeK6TemplateBody(), isRoundHourCron(), NewServer(), validateK6Template(), validateTestRunTemplateReference(), runDefaultEnvVar
+### Community 72 - "⚙️ Environment Variables"
+Cohesion: 0.67
+Nodes (3): Backend (`backend/`), ⚙️ Environment Variables, Frontend (`frontend/`)
 
 ### Community 73 - ".cursor/skills/openspec-explore/SKILL.md"
 Cohesion: 0.18
 Nodes (10): Check for context, Ending Discovery, Guardrails, Handling Different Entry Points, OpenSpec Awareness, The Stance, What You Don't Have To Do, What You Might Do (+2 more)
 
-### Community 74 - ".prepareS3Payloads"
-Cohesion: 0.08
-Nodes (35): localPayloadDigests(), localPayloadMount(), localTestPayloadBytes(), payloadUploadID(), readPayloadUpload(), resolveLocalTestPayloads(), TestLocalPayloadValidation(), TestMixedPayloadMounts() (+27 more)
+### Community 74 - ".handleCreateCRD"
+Cohesion: 0.17
+Nodes (22): setTestRunMetricID(), testRunExecution(), visibleTestRun(), ClusterConfig, approvedRunnerImage(), approveRunnerEnvironment(), checkOutputArguments(), decodeRunnerEnvironment() (+14 more)
 
 ### Community 75 - "✅ Completed Improvements"
 Cohesion: 0.18
@@ -617,25 +620,25 @@ Nodes (9): 1. Architecture Overview, 2. Environment Variable Specification, 3. A
 Cohesion: 0.24
 Nodes (5): main(), Config, LoadConfig(), TestDevelopmentDefaultKeyWorks(), TestProductionRejectsInvalidEncryptionKeys()
 
-### Community 83 - "TestReadOnlyMetricsDoNotCreateSLAAlerts"
-Cohesion: 0.24
-Nodes (5): TestReadOnlyMetricsDoNotCreateSLAAlerts(), TestOIDCSecurity(), net/http.Response, metricsReadTransport, oidcTestTransport
+### Community 83 - "testAPI"
+Cohesion: 0.15
+Nodes (13): NewAPI(), API, testAPI(), TestLogsPaginationAndNoEnvironmentDisclosure(), TestMCPProtocolReadOnlyAndAuthorization(), TestMetricsAndComparisonAreBoundedAndHonest(), TestRejectUnsafeURLsAndOversizeResponses(), TestReadOnlyMetricsDoNotCreateSLAAlerts() (+5 more)
 
 ### Community 84 - "commands/opsx-explore.md"
 Cohesion: 0.20
 Nodes (9): Check for context, Ending Discovery, Guardrails, OpenSpec Awareness, The Stance, What You Don't Have To Do, What You Might Do, When a change exists (+1 more)
 
 ### Community 85 - "clusters/page.tsx"
+Cohesion: 0.19
+Nodes (9): ClustersPage(), isEKS(), apiMock, currentAddon, apiMock, K6TestWizard(), SupplementalKey, supplementalStrings (+1 more)
+
+### Community 86 - ".workloadSubject"
 Cohesion: 0.21
-Nodes (8): ClustersPage(), isEKS(), apiMock, currentAddon, apiMock, SupplementalKey, supplementalStrings, ClusterAddonInfo
+Nodes (10): validateS3PayloadSource(), normalizeS3Version(), normalizeTestPayloads(), TestNormalizeTestPayloadsMountsAndVersion(), TestNormalizeTestPayloadsRejectsInvalidDescriptors(), Server, normalizedTestPayload, testPayload (+2 more)
 
-### Community 86 - "guidedTest.ts"
-Cohesion: 0.29
-Nodes (11): guidedDraftKey(), parseGuidedDraft(), serializeGuidedDraft(), defaultGuidedTest, generateGuidedScript(), httpSummary(), Threshold, validateGuidedTest() (+3 more)
-
-### Community 87 - "usePodLabels.ts"
-Cohesion: 0.22
-Nodes (9): DiscoveredPod, NOISY_LABEL_KEYS, PodInventory, PodLabelCounts, PodLabelDetails, PRIMARY_LABEL_KEYS, QuickPodTarget, uniquePorts() (+1 more)
+### Community 87 - "s3PayloadMounts"
+Cohesion: 0.23
+Nodes (13): localPayloadDigests(), localPayloadMount(), localTestPayloadBytes(), payloadUploadID(), readPayloadUpload(), resolveLocalTestPayloads(), TestLocalPayloadValidation(), TestMixedPayloadMounts() (+5 more)
 
 ### Community 88 - "Requirement: Edit existing schedule"
 Cohesion: 0.20
@@ -665,9 +668,9 @@ Nodes (6): Designing a factory, Fill every slot, Question every task, Services, 
 Cohesion: 0.22
 Nodes (8): Further Notes, Implementation Decisions, Out of Scope, Problem Statement, Process, Solution, Testing Decisions, User Stories
 
-### Community 95 - "testAPI"
-Cohesion: 0.29
-Nodes (9): main(), NewAPI(), API, testAPI(), TestLogsPaginationAndNoEnvironmentDisclosure(), TestMCPProtocolReadOnlyAndAuthorization(), TestMetricsAndComparisonAreBoundedAndHonest(), TestRejectUnsafeURLsAndOversizeResponses() (+1 more)
+### Community 95 - "rateLimiter"
+Cohesion: 0.24
+Nodes (9): T, newTTLCache(), newRateLimiter(), sync.Mutex, time.Duration, rateLimiter, ttlCache, ttlCache[T] (+1 more)
 
 ### Community 96 - ".handleSaveAppearanceSettings"
 Cohesion: 0.42
@@ -677,13 +680,9 @@ Nodes (5): Server, normalizeColorPalette(), normalizeLanguage(), normalizeTheme(
 Cohesion: 0.22
 Nodes (9): scripts, build, dev, dev:http, lint, start, test, test:e2e (+1 more)
 
-### Community 98 - "NewMetricsService"
-Cohesion: 0.33
-Nodes (4): NewMetricsService(), VerifyInfluxDBConnection(), publicInfluxConfig(), influxConfigResponse
-
-### Community 99 - "PaletteEditorModal.tsx"
-Cohesion: 0.31
-Nodes (7): adjustColor(), defaultForm, PaletteEditorModal(), PaletteEditorModalProps, PaletteForm, paletteToForm(), CustomPalette
+### Community 99 - "deterministicGuard"
+Cohesion: 0.23
+Nodes (5): deterministicGuard(), decodeK6TemplateBody(), isRoundHourCron(), validateK6Template(), validateTestRunTemplateReference()
 
 ### Community 100 - "Code Improvements - Usage Guide & Recommendations"
 Cohesion: 0.22
@@ -829,17 +828,25 @@ Nodes (5): Evidence, Guidance, Merge Danger, Sections, Summary
 Cohesion: 0.33
 Nodes (5): Ending the journey, Grounding, Pulling from the pile, What is a beat, Writing rhythm
 
+### Community 136 - "sanitizedRunDefaults"
+Cohesion: 0.48
+Nodes (3): Server, sanitizedRunDefaults(), runDefaults
+
 ### Community 137 - "setupTestServer"
 Cohesion: 0.40
 Nodes (4): TestNamespaceDiscoveryLabelsScopesAndErrors(), Server, setupTestServer(), TestSelfServiceTokens()
+
+### Community 138 - "net/http.Request"
+Cohesion: 0.10
+Nodes (8): Server, isAdmin(), Server, Server, Server, Server, Server, net/http.Request
 
 ### Community 139 - "K6 Stratos Integration"
 Cohesion: 0.33
 Nodes (5): Authorization, Implement an API Change, K6 Stratos Integration, Kubernetes and Telemetry, Validate
 
 ### Community 140 - "PreflightPanel.tsx"
-Cohesion: 0.31
-Nodes (8): AGENT_LABEL_KEYS, AgentRow, PreflightPanel(), PreflightPanelProps, severityIcon(), GuardianFinding, GuardianSubjectType, GuardianVerdict
+Cohesion: 0.27
+Nodes (9): AGENT_LABEL_KEYS, AgentRow, PreflightPanel(), PreflightPanelProps, severityIcon(), testWizardErrorLabel(), GuardianFinding, GuardianSubjectType (+1 more)
 
 ### Community 142 - "Requirement: Product name is displayed as K6 Stratos"
 Cohesion: 0.33
@@ -857,9 +864,9 @@ Nodes (4): Files, Implementation vs Review, Reference, Steps
 Cohesion: 0.70
 Nodes (4): AWSAccountConfig, DiscoveredCluster, DiscoverEKSClusters(), ParseAWSAccountsEnv()
 
-### Community 146 - "API"
-Cohesion: 0.40
-Nodes (4): API, net/http.Client, net/url.URL, net/url.Values
+### Community 146 - "compareExecutionMetrics"
+Cohesion: 0.60
+Nodes (5): comparableExecutionShape(), compareExecutionMetrics(), finiteComparisonValue(), executionComparison, executionSignal
 
 ### Community 147 - ".clusterAWSConfig"
 Cohesion: 0.43
@@ -901,9 +908,17 @@ Nodes (3): GLOSSARY.md Format, Rules, Structure
 Cohesion: 0.50
 Nodes (3): File format, What is a fragment, Writing rhythm
 
-### Community 159 - "s3_payload_preflight_test.go"
-Cohesion: 0.32
-Nodes (6): TestS3PayloadGrantIsScoped(), TestS3PayloadMetadataErrorsAreRedacted(), TestS3PayloadMetadataPinsVersionAndChecksOwner(), github.com/aws/aws-sdk-go-v2/service/s3.HeadObjectInput, github.com/aws/aws-sdk-go-v2/service/s3.HeadObjectOutput, s3HeadFunc
+### Community 157 - ".QueryExecutionMetrics"
+Cohesion: 0.20
+Nodes (6): finite(), ExecutionMetrics, MetricsService, TestMetricQueryValidation(), validateMetricQuery(), requestAggregates
+
+### Community 158 - "verifyS3PayloadAccess"
+Cohesion: 0.40
+Nodes (4): s3PayloadProbeContainer(), TestS3PayloadProbeRemovesPod(), verifyS3PayloadAccess(), k8s.io/client-go/kubernetes.Interface
+
+### Community 159 - ".prepareS3Payloads"
+Cohesion: 0.17
+Nodes (14): ClusterConfig, resolveS3Payload(), s3PayloadConfig(), s3PayloadOwner(), TestS3PayloadGrantIsScoped(), TestS3PayloadMetadataErrorsAreRedacted(), TestS3PayloadMetadataPinsVersionAndChecksOwner(), github.com/aws/aws-sdk-go-v2/service/s3.HeadObjectInput (+6 more)
 
 ### Community 160 - "eventbridge-put-events.js"
 Cohesion: 0.50
@@ -1009,14 +1024,6 @@ Nodes (3): 1. Database & Backend Foundations, 2. Frontend Components & Views, 3.
 Cohesion: 0.50
 Nodes (4): Authentication Methods, 🔐 Authentication & RBAC, Bearer Token Header, Role Matrix
 
-### Community 194 - "database.go"
-Cohesion: 0.18
-Nodes (3): SSOConfig, TestAlert, WorkspaceUser
-
-### Community 201 - "NewBedrockInvoker"
-Cohesion: 0.50
-Nodes (3): NewBedrockInvoker(), github.com/aws/aws-sdk-go-v2/service/bedrockruntime.Client, BedrockInvoker
-
 ### Community 203 - "2. **Backend API Improvements**"
 Cohesion: 0.67
 Nodes (3): 2.1 Reusable Helpers (helpers.go), 2.2 Refactored Workspace Handlers, 2. **Backend API Improvements**
@@ -1025,37 +1032,37 @@ Nodes (3): 2.1 Reusable Helpers (helpers.go), 2.2 Refactored Workspace Handlers,
 Cohesion: 0.67
 Nodes (3): Build and connect the local MCP server, Combined HTTP and chaos tests, Guided HTTP tests and read-only MCP
 
-### Community 205 - "🚀 Deployment"
+### Community 205 - "approvedBatchPod"
+Cohesion: 0.60
+Nodes (4): approvedBatchPod(), approvedStoredS3Payloads(), ClusterConfig, k8s.io/api/core/v1.PodSpec
+
+### Community 275 - "Roll out the S01–S05 security changes"
+Cohesion: 0.20
+Nodes (7): Approve a test destination, Bring existing resources forward, Migrate defaults and verify the rollout, Roll out the S01–S05 security changes, Enable S3 on a target, k6 test wizard payloads, Roll back S3 availability
+
+### Community 280 - "stampHistoryFixture"
 Cohesion: 0.67
-Nodes (3): 🚀 Deployment, Option 1 — Docker Compose (Local / Single Node), Option 2 — Kubernetes (Production)
-
-### Community 275 - "k6 test wizard payloads"
-Cohesion: 0.50
-Nodes (3): Enable S3 on a target, k6 test wizard payloads, Roll back S3 availability
-
-### Community 276 - ".handleS3PayloadPreflight"
-Cohesion: 0.40
-Nodes (3): writeCodedError(), Server, writeS3PayloadFailure()
+Nodes (3): stampHistoryFixture(), k8s.io/apimachinery/pkg/runtime.Object, k8s.io/client-go/testing.Action
 
 ## Knowledge Gaps
-- **1065 isolated node(s):** `block-dangerous-git.sh script`, `import-portal-templates.sh script`, `aws`, `eb`, `options` (+1060 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1273 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **52 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **1092 isolated node(s):** `block-dangerous-git.sh script`, `import-portal-templates.sh script`, `aws`, `eb`, `options` (+1087 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1313 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **54 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Server` connect `net/http.ResponseWriter` to `Subject`, `NewMetricsService`, `AuthService`, `.runScheduleTestRun`, `DB`, `NewServer`, `MetricsService`, `.prepareS3Payloads`, `k8s.go`, `Config`, `.registerRoutes`, `context.Context`?**
-  _High betweenness centrality (0.017) - this node is a cross-community bridge._
-- **Why does `DB` connect `DB` to `.Close`, `database.go`, `ClusterConfig`, `AuthService`, `net/http.ResponseWriter`, `NewServer`, `Workspace`, `User`?**
-  _High betweenness centrality (0.011) - this node is a cross-community bridge._
-- **Why does `testAPI()` connect `testAPI` to `net/http.Request`, `testing.T`?**
-  _High betweenness centrality (0.005) - this node is a cross-community bridge._
+- **Why does `Server` connect `Server` to `Subject`, `.prepareS3Payloads`, `deterministicGuard`, `User`, `MetricsService`, `DB`, `k8s.go`, `Config`, `hasScope`, `context.Context`, `rateLimiter`?**
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
+- **Why does `DB` connect `DB` to `.Close`, `ClusterConfig`, `.GetWorkspaceUsers`, `User`, `Server`, `deterministicGuard`, `Workspace`, `SSOConfig`?**
+  _High betweenness centrality (0.012) - this node is a cross-community bridge._
+- **Why does `testAPI()` connect `testAPI` to `testing.T`, `net/http.Request`?**
+  _High betweenness centrality (0.006) - this node is a cross-community bridge._
 - **What connects `block-dangerous-git.sh script`, `import-portal-templates.sh script`, `aws` to the rest of the system?**
-  _1065 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _1092 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Subject` be split into smaller, more focused modules?**
-  _Cohesion score 0.07117255504352278 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.07244843997884717 - nodes in this community are weakly interconnected._
 - **Should `Template Catalog` be split into smaller, more focused modules?**
   _Cohesion score 0.046511627906976744 - nodes in this community are weakly interconnected._
-- **Should `net/http.Request` be split into smaller, more focused modules?**
-  _Cohesion score 0.08305647840531562 - nodes in this community are weakly interconnected._
+- **Should `Server` be split into smaller, more focused modules?**
+  _Cohesion score 0.10796221322537113 - nodes in this community are weakly interconnected._

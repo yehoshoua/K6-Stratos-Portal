@@ -37,9 +37,11 @@ func verifyS3PayloadAccess(ctx context.Context, client kubernetes.Interface, nam
 	// Create but the response was lost. A random suffix isolates each probe.
 	name := "stratos-s3-check-" + strings.ToLower(rand.Text())
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"app.kubernetes.io/managed-by": "stratos", "stratos.io/purpose": "s3-preflight"}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"stratos.io/runner": "true", "stratos.io/purpose": "s3-preflight"}},
 		Spec: corev1.PodSpec{
 			ServiceAccountName:            serviceAccount,
+			AutomountServiceAccountToken:  ptr.To(false),
+			SecurityContext:               restrictedPodContext(),
 			RestartPolicy:                 corev1.RestartPolicyNever,
 			ActiveDeadlineSeconds:         ptr.To(int64(50)),
 			TerminationGracePeriodSeconds: ptr.To(int64(1)),

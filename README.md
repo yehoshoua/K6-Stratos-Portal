@@ -11,7 +11,7 @@ K6 Stratos is a full-stack web application that gives your team a single pane of
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                        User Browser                             │
-│                    https://localhost:3000                        │
+│                    https://localhost                        │
 └───────────────────────────┬─────────────────────────────────────┘
                             │ HTTPS
                      ┌──────▼──────┐
@@ -84,11 +84,9 @@ K6 Stratos is a full-stack web application that gives your team a single pane of
 - Per-cluster namespace whitelist with automatic discovery
 
 #### 🎛️ Run Defaults *(global team defaults)*
-- Set default **Output Argument** string (pre-filled InfluxDB/Prometheus `--out` flag)
-- Set default **Custom Image** values (AWS Account ID, Region, Image URL)
-- Toggle whether each default is pre-enabled in the Add Test form
-- Persisted in the database — shared across the entire team
-- Overridable per-run without changing the saved defaults
+- Administrators configure a credential-free metrics output and a digest-pinned runner image.
+- Test authors can choose the approved default output or an explicit per-run output.
+- Use target-approved Kubernetes Secret references for credentials. See the [runner security rollout](docs/runner-security.md).
 
 #### 📝 K6 Run Templates
 - Reusable run configurations: name, script/ConfigMap, CPU/memory/parallelism
@@ -148,7 +146,7 @@ Authorization: Bearer <your_token_here>
 | Edit / create ConfigMaps | ❌ | ✅ | ✅ |
 | Create / update templates | ❌ | ✅ | ✅ |
 | Pause / resume schedules | ❌ | ✅ | ✅ |
-| Save run defaults | ❌ | ✅ | ✅ |
+| Save run defaults | ❌ | ❌ | ✅ |
 | Manage clusters | ❌ | ❌ | ✅ |
 | Manage users | ❌ | ❌ | ✅ |
 | Manage InfluxDB servers | ❌ | ❌ | ✅ |
@@ -198,8 +196,8 @@ For a new database, set `BOOTSTRAP_ADMIN_PASSWORD` before starting. Sign in as *
 
 | Service | Container | Exposed Port |
 |---|---|---|
-| Go Backend API | `k6-stratum-portal-backend` | `8080` |
-| Next.js Frontend | `k6-stratum-portal-frontend` | `3000` |
+| Go Backend API | `k6-stratum-portal-backend` | Internal only (`8080`) |
+| Next.js Frontend | `k6-stratum-portal-frontend` | Internal only (`3000`) |
 | Caddy Proxy | `k6-stratum-portal-proxy` | `80`, `443` |
 
 SQLite data is persisted at `~/.k6-bedrock-dashboard/dashboard.db` on the host machine.
@@ -207,6 +205,8 @@ SQLite data is persisted at `~/.k6-bedrock-dashboard/dashboard.db` on the host m
 ---
 
 ### Option 2 — Kubernetes (Production)
+
+Follow the [runner security rollout](docs/runner-security.md) for namespace roles, admission, and runner approval before launching tests.
 
 ```bash
 # 1. Create secrets
@@ -225,7 +225,7 @@ kubectl apply -f k8s-deployment.yaml
 |---|---|---|
 | `k6-stratum-portal` | Namespace | Isolation namespace |
 | `k6-stratum-portal-sa` | ServiceAccount | Pod identity |
-| `k6-stratum-portal-role` | ClusterRole | k6 CRDs, ConfigMaps, Namespaces, Jobs, CronJobs |
+| `k6-stratum-portal-role` | ClusterRole | Namespace discovery |
 | `k6-stratum-portal-role-binding` | ClusterRoleBinding | Binds role to SA |
 | `k6-portal-sqlite-pvc` | PersistentVolumeClaim | 1 Gi for SQLite |
 | `k6-stratum-portal-backend` | Deployment | Go backend (Recreate strategy for SQLite) |
@@ -308,7 +308,7 @@ kubectl apply -f k8s-deployment.yaml
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/api/settings/defaults` | Viewer | Get global run defaults |
-| `POST` | `/api/settings/defaults` | Editor | Save global run defaults |
+| `POST` | `/api/settings/defaults` | Administrator | Save global run defaults |
 
 **Payload schema:**
 ```json
@@ -316,9 +316,7 @@ kubectl apply -f k8s-deployment.yaml
   "output_args": "--out influxdb=http://grafana-hub-influxdb.grafana-hub.svc.cluster.local:8086/k6s",
   "use_output": "true",
   "use_image": "false",
-  "aws_account": "123456789012",
-  "aws_region": "us-east-1",
-  "image_url": "123456789012.dkr.ecr.us-east-1.amazonaws.com/my-k6:latest"
+  "image_url": ""
 }
 ```
 
@@ -361,14 +359,14 @@ kubectl apply -f k8s-deployment.yaml
 
 ### 1 — Login and capture token
 ```bash
-TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+TOKEN=$(curl -s -X POST https://localhost/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"<your-password>"}' | jq -r .token)
 ```
 
 ### 2 — Deploy an immediate TestRun
 ```bash
-curl -s -X POST "http://localhost:8080/api/k8s/clusters/<cluster_id>/crds?namespace=default" \
+curl -s -X POST "https://localhost/api/k8s/clusters/<cluster_id>/crds?namespace=default" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -386,13 +384,13 @@ curl -s -X POST "http://localhost:8080/api/k8s/clusters/<cluster_id>/crds?namesp
 ### 3 — Relaunch a finished test
 ```bash
 curl -s -X POST \
-  "http://localhost:8080/api/k8s/clusters/<cluster_id>/crds/smoke-test-run/relaunch?namespace=default" \
+  "https://localhost/api/k8s/clusters/<cluster_id>/crds/smoke-test-run/relaunch?namespace=default" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 ### 4 — Create a schedule (runs every hour)
 ```bash
-curl -s -X POST http://localhost:8080/api/settings/schedules \
+curl -s -X POST https://localhost/api/settings/schedules \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -407,28 +405,26 @@ curl -s -X POST http://localhost:8080/api/settings/schedules \
 
 ### 5 — Pause / Resume a CronJob schedule
 ```bash
-curl -s -X POST http://localhost:8080/api/settings/schedules/42/toggle \
+curl -s -X POST https://localhost/api/settings/schedules/42/toggle \
   -H "Authorization: Bearer stratum_tok_e917d5e1f98bc492823..."
 ```
 
 ### 6 — Push run defaults (team onboarding)
 ```bash
-curl -s -X POST http://localhost:8080/api/settings/defaults \
+curl -s -X POST https://localhost/api/settings/defaults \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "output_args": "--out influxdb=http://grafana-hub-influxdb.grafana-hub.svc.cluster.local:8086/k6s",
     "use_output": "true",
-    "use_image": "true",
-    "aws_account": "107435627496",
-    "aws_region": "us-east-1",
-    "image_url": "107435627496.dkr.ecr.us-east-1.amazonaws.com/rem-apps/xk6:v1.1"
+    "use_image": "false",
+    "image_url": ""
   }'
 ```
 
 ### 7 — Generate a CI/CD API token (90-day expiry)
 ```bash
-curl -s -X POST http://localhost:8080/api/settings/tokens \
+curl -s -X POST https://localhost/api/settings/tokens \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name":"github-actions","role":"editor","expires_days":90}'

@@ -38,7 +38,6 @@ import {
 } from "@/utils/testWizardDraft";
 import {
   clusterImageContext,
-  defaultRunnerImage,
   resolveClusterImage,
 } from "@/utils/clusterImage";
 
@@ -259,6 +258,7 @@ function WizardForm({
   const [memory, setMemory] = useState(wizardDefaults.memory);
   const [image, setImage] = useState("");
   const [output, setOutput] = useState("");
+  const [useDefaultOutput, setUseDefaultOutput] = useState(false);
   const [envVars, setEnvVars] = useState<EnvironmentEntry[]>([]);
   const [action, setAction] = useState<"now" | "schedule">(initialAction);
   const [launchKind, setLaunchKind] = useState<LaunchKind>("testrun");
@@ -392,8 +392,9 @@ function WizardForm({
           setTemplates(templateData || []);
           setDefaults(defaultData);
           const normalized = normalizeRunDefaults(defaultData);
-          setEnvVars(normalized.environment);
-          setOutput(normalized.output);
+          setEnvVars([]);
+          setOutput("");
+          setUseDefaultOutput(defaultData.use_output);
           setImage(normalized.image);
           if (simple) {
             const groups = await Promise.allSettled(availableClusters.map(async c =>
@@ -679,13 +680,13 @@ function WizardForm({
   };
 
   const rawRunnerImage = image.trim() || (defaults.use_image ? defaults.image_url : "") || selectedTemplate?.runner_image || "";
-  const effectiveRunnerImage = rawRunnerImage
+  const effectiveRunnerImage = rawRunnerImage.includes("AWS_")
     ? resolveClusterImage(rawRunnerImage, clusterImageContext(selectedCluster))
-    : defaultRunnerImage(selectedCluster);
+    : rawRunnerImage;
 
   const draft: TestWizardDraft = {
     name, resourceName, template: selectedTemplate, script: scriptDraft, preparedScript: prepared.script, override: scriptOverride,
-    runner: { image: effectiveRunnerImage, cpu, memory, parallelism, serviceAccount, environment: envVars, output },
+    runner: { image: effectiveRunnerImage, cpu, memory, parallelism, serviceAccount, environment: envVars, output, useDefaultOutput },
     execution: action === "schedule" ? { kind: "cronjob", cron } : { kind: launchKind },
     payloads: describeWizardPayloads(s3PayloadRequest, s3Result?.metadata, inlinePayloads, uploads),
     datasetFiles: datasetFiles.filter(filename => !uploads.some(file => file.filename === filename)),
@@ -706,21 +707,10 @@ function WizardForm({
     setLoading(true);
     setError("");
     try {
-      let resolvedRunnerImage = effectiveRunnerImage;
-      if (clusterId) {
-        try {
-          resolvedRunnerImage = await api.resolveClusterImage(
-            clusterId,
-            rawRunnerImage || resolvedRunnerImage,
-          );
-        } catch {
-          // Fall back to client-side resolution above.
-        }
-      }
       const created = await api.createCRD(
         clusterId,
         namespace,
-        buildWizardWorkload(draft, validationRunId, resolvedRunnerImage),
+        buildWizardWorkload(draft, validationRunId),
       );
       setPreflightOpen(false);
       if (guidedMode && !simple) saveDraft();
@@ -754,8 +744,8 @@ function WizardForm({
     [copy.parallelism, String(parallelism)],
     [copy.cpu, cpu],
     [copy.memory, memory],
-    [copy.image, effectiveRunnerImage || "—"],
-    [copy.output, output.trim() ? "••••••" : "—"],
+    [copy.image, effectiveRunnerImage || "grafana/k6"],
+    [copy.output, output.trim() ? "••••••" : useDefaultOutput ? copy.useDefaultOutput : "—"],
     [copy.type, launchKind === "job" ? "Job" : "TestRun"],
     [
       copy.executionType,
@@ -1578,6 +1568,10 @@ function WizardForm({
                         className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-slate-200"
                       />
                     </label>
+                    {defaults.use_output && <label className="flex items-center gap-2 text-xs text-slate-400 md:col-span-2">
+                      <input type="checkbox" checked={useDefaultOutput} onChange={(event) => setUseDefaultOutput(event.target.checked)} />
+                      {copy.useDefaultOutput}
+                    </label>}
                     <label className="space-y-2 text-xs text-slate-400 md:col-span-2">
                       <span>{copy.output}</span>
                       <input

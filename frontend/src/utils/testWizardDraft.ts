@@ -26,7 +26,7 @@ export type TestWizardDraft = {
   script: WizardScript;
   preparedScript: string;
   override: { value: string; baseline: string } | null;
-  runner: { image: string; cpu: string; memory: string; parallelism: number; serviceAccount: string; environment: EnvironmentEntry[]; output: string };
+  runner: { image: string; cpu: string; memory: string; parallelism: number; serviceAccount: string; environment: EnvironmentEntry[]; output: string; useDefaultOutput?: boolean };
   execution: { kind: LaunchKind } | { kind: "cronjob"; cron: string };
   payloads: PayloadDescriptor[];
   datasetFiles: string[];
@@ -144,6 +144,7 @@ export function buildWizardWorkload(draft: TestWizardDraft, validationRunId?: st
     name: resourceName,
     scriptContent: finalWizardScript(draft),
     resource_kind: kind,
+    ...(runner.useDefaultOutput && !runner.output.trim() ? { useDefaultOutput: true } : {}),
     datasetFiles,
     ...(execution.kind === "cronjob" ? { active: true, cronExpression: execution.cron } : {}),
     ...(payloads.length ? { payloadVersion: 1, payloads } : {}),

@@ -653,26 +653,6 @@ export default function () {
     }
   };
 
-  const handleAddDefaultEnv = () => {
-    setRunDefaults(d => ({ ...d, env_vars: [...d.env_vars, { key: '', value: '' }] }));
-  };
-
-  const handleUpdateDefaultEnv = (index: number, field: 'key' | 'value', value: string) => {
-    setRunDefaults(d => ({
-      ...d,
-      env_vars: d.env_vars.map((entry, idx) => (
-        idx === index ? { ...entry, [field]: value } : entry
-      )),
-    }));
-  };
-
-  const handleRemoveDefaultEnv = (index: number) => {
-    setRunDefaults(d => ({
-      ...d,
-      env_vars: d.env_vars.filter((_, idx) => idx !== index),
-    }));
-  };
-
   const handleSaveRunDefaults = async (e: React.FormEvent) => {
     e.preventDefault();
     setDefaultsError('');
@@ -2012,57 +1992,6 @@ export default function () {
                     {t('runDefaultsImageHint')}
                   </p>
                 </div>
-              </div>
-
-              {/* Default Environment Variables */}
-              <div className="p-4 bg-slate-950/40 border border-slate-800/60 rounded-2xl space-y-3">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-200">{t('runDefaultsEnv')}</p>
-                    <p className="text-xs text-slate-500">{t('runDefaultsEnvDesc')}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleAddDefaultEnv}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-850 border border-slate-800 text-slate-300 rounded-xl text-xs font-semibold shadow-md cursor-pointer transition hover:scale-102 active:scale-98"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t('runDefaultsEnvAdd')}</span>
-                  </button>
-                </div>
-
-                {runDefaults.env_vars.length > 0 && (
-                  <div className="space-y-2">
-                    {runDefaults.env_vars.map((entry, index) => (
-                      <div key={`default-env-${index}`} className="flex flex-col md:flex-row gap-2">
-                        <input
-                          type="text"
-                          value={entry.key}
-                          onChange={(e) => handleUpdateDefaultEnv(index, 'key', e.target.value)}
-                          placeholder={t('runDefaultsEnvKeyPlaceholder')}
-                          className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono focus:border-purple-500 outline-none"
-                        />
-                        <div className="flex-1 flex gap-2">
-                          <input
-                            type="text"
-                            value={entry.value}
-                            onChange={(e) => handleUpdateDefaultEnv(index, 'value', e.target.value)}
-                            placeholder={t('runDefaultsEnvValuePlaceholder')}
-                            className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono focus:border-purple-500 outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveDefaultEnv(index)}
-                            className="px-2.5 py-2 bg-slate-900 border border-slate-800 text-slate-400 rounded-xl hover:text-rose-400 hover:border-rose-500/30 transition"
-                            aria-label={t('delete')}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
 
               {defaultsError && (

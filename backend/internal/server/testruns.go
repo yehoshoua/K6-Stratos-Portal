@@ -30,6 +30,7 @@ import (
 	"k6-bedrock-dashboard/backend/internal/k8s"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/utils/ptr"
 )
 
 func (s *Server) handleListCRDs(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +68,9 @@ func (s *Server) handleListCRDs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, item := range crdItems {
-			resultList = append(resultList, item.Object)
+			if managedResource(&item) {
+				resultList = append(resultList, visibleTestRun(&item))
+			}
 		}
 	}
 
@@ -119,7 +122,7 @@ func (s *Server) handleListBatchWorkloads(w http.ResponseWriter, r *http.Request
 
 	for _, namespace := range namespaces {
 		cjList, err := client.Clientset.BatchV1().CronJobs(namespace).List(r.Context(), metav1.ListOptions{
-			LabelSelector: "k6s=enabled",
+			LabelSelector: managedByLabel + "=" + managedByStratos,
 		})
 		if err != nil {
 			s.writeError(w, 502, "failed to list CronJobs")
@@ -131,16 +134,16 @@ func (s *Server) handleListBatchWorkloads(w http.ResponseWriter, r *http.Request
 			}
 		}
 
-		jobList, err := client.Clientset.BatchV1().Jobs(namespace).List(r.Context(), metav1.ListOptions{
-			LabelSelector: "k6s=enabled",
-		})
+		jobList, err := client.Clientset.BatchV1().Jobs(namespace).List(r.Context(), metav1.ListOptions{})
 		if err != nil {
 			s.writeError(w, 502, "failed to list Jobs")
 			return
 		}
 		if err == nil {
 			for _, job := range jobList.Items {
-				resultList = append(resultList, s.mapJobToUI(&job))
+				if managedResource(&job) || isOwnedCronJobRun(r.Context(), client, &job) {
+					resultList = append(resultList, s.mapJobToUI(&job))
+				}
 			}
 		}
 
@@ -184,13 +187,22 @@ func (s *Server) handleToggleBatchCronJob(w http.ResponseWriter, r *http.Request
 	}
 
 	cj, err := client.Clientset.BatchV1().CronJobs(namespace).Get(r.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"failed to get CronJob: %v"}`, err), http.StatusNotFound)
+	if err != nil || !managedResource(cj) {
+		ownedResourceError(w, err)
 		return
 	}
 
 	suspended := cj.Spec.Suspend != nil && *cj.Spec.Suspend
 	next := !suspended
+	if !next {
+		pod, _, err := approvedBatchPod(r.Context(), client, s.storedCluster(id), namespace, &cj.Spec.JobTemplate.Spec.Template.Spec)
+		if err != nil {
+			s.writeError(w, 412, err.Error())
+			return
+		}
+		cj.Spec.JobTemplate.Spec.Template.Spec = pod
+		cj.Spec.JobTemplate.Spec.Template.Labels = runnerPodLabels()
+	}
 	cj.Spec.Suspend = &next
 
 	updated, err := client.Clientset.BatchV1().CronJobs(namespace).Update(r.Context(), cj, metav1.UpdateOptions{})
@@ -226,9 +238,17 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resourceKind := strings.ToLower(strings.TrimSpace(payload.ResourceKind))
-	if resourceKind == "" {
-		resourceKind = "testrun"
+	grant, err := s.normalizeLaunch(s.storedCluster(id), namespace, &payload)
+	if err != nil {
+		s.writeError(w, 400, err.Error())
+		return
+	}
+	resourceKind := payload.ResourceKind
+	if resourceKind == "cronjob" {
+		if _, err := cronParser.Parse(payload.CronExpression); err != nil {
+			s.writeError(w, 400, "invalid cron expression")
+			return
+		}
 	}
 
 	subject, err := s.workloadSubject(r.Context(), id, namespace, payload, r.Header.Get("X-User-Name"))
@@ -251,8 +271,10 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 	var localPayloadData map[string][]byte
 	payloadSuffix := ""
 	localPayloadCM := ""
-	if len(payload.Payloads) > 0 {
+	if payload.ScriptContent != "" || len(payload.Payloads) > 0 || len(payload.DatasetFiles) > 0 {
 		payloadSuffix = strings.ToLower(rand.Text())
+	}
+	if len(payload.Payloads) > 0 {
 		cluster := s.storedCluster(id)
 		if cluster == nil {
 			s.writeError(w, http.StatusBadRequest, "test payloads require a configured Kubernetes cluster")
@@ -342,7 +364,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 	}
 	if localPayloadCM != "" && !isMock {
 		err := saveConfigMap(&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: localPayloadCM, Labels: map[string]string{"k6s": "enabled"}},
+			ObjectMeta: metav1.ObjectMeta{Name: localPayloadCM, Labels: managedLabels()},
 			BinaryData: localPayloadData,
 		})
 		if err != nil {
@@ -384,9 +406,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      configMapName,
 				Namespace: namespace,
-				Labels: map[string]string{
-					"k6s": "enabled",
-				},
+				Labels:    managedLabels(),
 			},
 			Data: map[string]string{
 				scriptFile: payload.ScriptContent,
@@ -428,9 +448,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      datasetCMName,
 					Namespace: namespace,
-					Labels: map[string]string{
-						"k6s": "enabled",
-					},
+					Labels:    managedLabels(),
 				},
 				Data: cmData,
 			}
@@ -510,73 +528,23 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clusterConfig := s.getClusterConfig(id)
-
-	var defaultEnvEntries []runDefaultEnvVar
-	if s.db != nil {
-		envRaw, _ := s.db.GetSetting("run_default_env_vars")
-		if envRaw != "" {
-			_ = json.Unmarshal([]byte(envRaw), &defaultEnvEntries)
-		}
-	}
-
 	var parallelismVal int32 = 1
 	if resourceKind == "testrun" && specMap != nil {
 		if p, ok := specMap["parallelism"].(float64); ok {
 			parallelismVal = int32(p)
-		} else if p, ok := specMap["parallelism"].(int); ok {
+		} else if p, ok := specMap["parallelism"].(int64); ok {
 			parallelismVal = int32(p)
 		}
 	} else if resourceKind != "testrun" {
 		parallelismVal = 1
 	}
 
-	image := "grafana/k6:latest"
-	serviceAccountName := ""
-	var limits corev1.ResourceList
-	if specMap != nil {
-		if runnerMap, ok := specMap["runner"].(map[string]interface{}); ok {
-			if value, ok := runnerMap["serviceAccountName"].(string); ok {
-				serviceAccountName = strings.TrimSpace(value)
-			}
-			if specRunnerImage, ok := runnerMap["image"].(string); ok && specRunnerImage != "" {
-				resolvedImage := resolveClusterImage(specRunnerImage, clusterConfig)
-				image = resolvedImage
-				runnerMap["image"] = resolvedImage
-			}
-			if resMap, ok := runnerMap["resources"].(map[string]interface{}); ok {
-				if limMap, ok := resMap["limits"].(map[string]interface{}); ok {
-					limits = make(corev1.ResourceList)
-					if cpuVal, ok := limMap["cpu"].(string); ok && cpuVal != "" {
-						if q, err := resource.ParseQuantity(cpuVal); err == nil {
-							limits[corev1.ResourceCPU] = q
-						}
-					}
-					if memVal, ok := limMap["memory"].(string); ok && memVal != "" {
-						if q, err := resource.ParseQuantity(memVal); err == nil {
-							limits[corev1.ResourceMemory] = q
-						}
-					}
-				}
-			}
-
-			if resourceKind == "testrun" && runnerMap["env"] == nil && len(defaultEnvEntries) > 0 {
-				envPayload := make([]map[string]string, 0, len(defaultEnvEntries))
-				for _, entry := range defaultEnvEntries {
-					key := strings.TrimSpace(entry.Key)
-					if key == "" {
-						continue
-					}
-					envPayload = append(envPayload, map[string]string{
-						"name":  key,
-						"value": entry.Value,
-					})
-				}
-				if len(envPayload) > 0 {
-					runnerMap["env"] = envPayload
-				}
-			}
-		}
+	runnerMap := specMap["runner"].(map[string]any)
+	image := runnerMap["image"].(string)
+	limitValues := runnerMap["resources"].(map[string]any)["limits"].(map[string]any)
+	limits := corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse(limitValues["cpu"].(string)),
+		corev1.ResourceMemory: resource.MustParse(limitValues["memory"].(string)),
 	}
 
 	resources := corev1.ResourceRequirements{}
@@ -593,76 +561,35 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var envVars []corev1.EnvVar
-	if specMap != nil {
-		if runnerMap, ok := specMap["runner"].(map[string]interface{}); ok {
-			if envList, ok := runnerMap["env"].([]interface{}); ok {
-				for _, item := range envList {
-					entry, ok := item.(map[string]interface{})
-					if !ok {
-						continue
-					}
-					name := ""
-					if keyVal, ok := entry["name"].(string); ok {
-						name = strings.TrimSpace(keyVal)
-					} else if keyVal, ok := entry["key"].(string); ok {
-						name = strings.TrimSpace(keyVal)
-					}
-					if name == "" {
-						continue
-					}
-					val := ""
-					if valueVal, ok := entry["value"].(string); ok {
-						val = valueVal
-					}
-					env := corev1.EnvVar{Name: name, Value: val}
-					if source, ok := entry["valueFrom"]; ok {
-						encoded, marshalErr := json.Marshal(source)
-						if marshalErr != nil || json.Unmarshal(encoded, &env.ValueFrom) != nil || env.Value != "" {
-							s.writeError(w, 400, "invalid environment reference")
-							return
-						}
-					}
-					envVars = append(envVars, env)
-				}
-			}
-		}
-	}
-
-	if len(envVars) == 0 && len(defaultEnvEntries) > 0 {
-		for _, entry := range defaultEnvEntries {
-			key := strings.TrimSpace(entry.Key)
-			if key == "" {
-				continue
-			}
-			envVars = append(envVars, corev1.EnvVar{
-				Name:  key,
-				Value: entry.Value,
-			})
-		}
+	envVars, err := decodeRunnerEnvironment(runnerMap["env"])
+	if err != nil {
+		s.writeError(w, 400, err.Error())
+		return
 	}
 	jobSpec := batchv1.JobSpec{
 		Parallelism: &parallelismVal,
 		Template: corev1.PodTemplateSpec{
 			ObjectMeta: metav1.ObjectMeta{
-				Labels: map[string]string{
-					"k6s": "enabled",
-				},
+				Labels: runnerPodLabels(),
 			},
 			Spec: corev1.PodSpec{
-				RestartPolicy:      corev1.RestartPolicyNever,
-				ServiceAccountName: serviceAccountName,
+				RestartPolicy:                corev1.RestartPolicyNever,
+				ServiceAccountName:           grant.ServiceAccount,
+				AutomountServiceAccountToken: ptr.To(grant.KubernetesAPI),
+				SecurityContext:              restrictedPodContext(),
 				Containers: []corev1.Container{
 					{
-						Name:      "k6-runner",
-						Image:     image,
-						Args:      runArgs,
-						Env:       envVars,
-						Resources: resources,
+						Name:            "k6-runner",
+						SecurityContext: restrictedContainerContext(),
+						Image:           image,
+						Args:            runArgs,
+						Env:             envVars,
+						Resources:       resources,
 						VolumeMounts: []corev1.VolumeMount{
 							{
 								Name:      "script-volume",
 								MountPath: "/script",
+								ReadOnly:  true,
 							},
 						},
 					},
@@ -738,6 +665,8 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			runnerMap["volumeMounts"] = mounts
 		}
 
+		secureTestRunSpec(specMap, grant)
+		setTestRunMetricID(specMap, resourceName)
 		obj := &unstructured.Unstructured{
 			Object: map[string]interface{}{
 				"apiVersion": "k6.io/v1alpha1",
@@ -745,9 +674,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 				"metadata": map[string]interface{}{
 					"name":      resourceName,
 					"namespace": namespace,
-					"labels": map[string]interface{}{
-						"k6s": "enabled",
-					},
+					"labels":    map[string]interface{}{"k6s": "enabled", managedByLabel: managedByStratos},
 				},
 				"spec": specMap,
 			},
@@ -769,7 +696,8 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 		}
 		launched = true
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(created.Object)
+		s.recordExecution(testRunExecution(s.historyTarget(id, namespace), created, time.Now()))
+		json.NewEncoder(w).Encode(visibleTestRun(created))
 	case "cronjob":
 		if payload.CronExpression == "" {
 			http.Error(w, `{"error":"missing cron expression"}`, http.StatusBadRequest)
@@ -783,18 +711,14 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      payload.Name,
 				Namespace: namespace,
-				Labels: map[string]string{
-					"k6s": "enabled",
-				},
+				Labels:    managedLabels(),
 			},
 			Spec: batchv1.CronJobSpec{
 				Schedule:          payload.CronExpression,
 				ConcurrencyPolicy: batchv1.ForbidConcurrent,
 				JobTemplate: batchv1.JobTemplateSpec{
 					ObjectMeta: metav1.ObjectMeta{
-						Labels: map[string]string{
-							"k6s": "enabled",
-						},
+						Labels: managedLabels(),
 					},
 					Spec: jobSpec,
 				},
@@ -803,20 +727,6 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 		if payload.Active != nil {
 			suspend := !*payload.Active
 			cronJob.Spec.Suspend = &suspend
-		}
-
-		existingCronJob, err := client.Clientset.BatchV1().CronJobs(namespace).Get(r.Context(), payload.Name, metav1.GetOptions{})
-		if err == nil {
-			cronJob.ResourceVersion = existingCronJob.ResourceVersion
-			updatedCronJob, updateErr := client.Clientset.BatchV1().CronJobs(namespace).Update(r.Context(), cronJob, metav1.UpdateOptions{})
-			if updateErr != nil {
-				http.Error(w, fmt.Sprintf(`{"error":"failed to update CronJob: %v"}`, updateErr), http.StatusInternalServerError)
-				return
-			}
-			launched = true
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(s.mapCronJobToUI(updatedCronJob))
-			return
 		}
 
 		createdCronJob, err := client.Clientset.BatchV1().CronJobs(namespace).Create(r.Context(), cronJob, metav1.CreateOptions{})
@@ -836,28 +746,9 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      payload.Name,
 				Namespace: namespace,
-				Labels: map[string]string{
-					"k6s": "enabled",
-				},
+				Labels:    managedLabels(),
 			},
 			Spec: jobSpec,
-		}
-
-		existingJob, err := client.Clientset.BatchV1().Jobs(namespace).Get(r.Context(), payload.Name, metav1.GetOptions{})
-		if err == nil {
-			job.ResourceVersion = existingJob.ResourceVersion
-			updatedJob, updateErr := client.Clientset.BatchV1().Jobs(namespace).Update(r.Context(), job, metav1.UpdateOptions{})
-			if updateErr == nil {
-				launched = true
-				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(s.mapJobToUI(updatedJob))
-				return
-			}
-			if len(payloadVolumes) > 0 {
-				s.writeError(w, http.StatusConflict, "an existing Job conflicts with the requested test name")
-				return
-			}
-			_ = client.Clientset.BatchV1().Jobs(namespace).Delete(r.Context(), payload.Name, metav1.DeleteOptions{})
 		}
 
 		createdJob, err := client.Clientset.BatchV1().Jobs(namespace).Create(r.Context(), job, metav1.CreateOptions{})
@@ -867,6 +758,7 @@ func (s *Server) handleCreateCRD(w http.ResponseWriter, r *http.Request) {
 		}
 		launched = true
 		w.Header().Set("Content-Type", "application/json")
+		s.recordExecution(jobExecution(s.historyTarget(id, namespace), createdJob, time.Now()))
 		json.NewEncoder(w).Encode(s.mapJobToUI(createdJob))
 	}
 }
@@ -893,51 +785,66 @@ func (s *Server) handleDeleteCRD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Honor an explicit resource kind so stopping a TestRun removes the CRD
-	// itself instead of only deleting a same-named runner Job.
-	switch r.URL.Query().Get("kind") {
-	case "TestRun":
-		if err := client.DeleteK6CustomResource(r.Context(), namespace, name); err != nil {
-			http.Error(w, fmt.Sprintf(`{"error":"%v"}`, err), http.StatusInternalServerError)
-			return
+	ctx := r.Context()
+	kind := r.URL.Query().Get("kind")
+	// Older clients did not send a kind. Consider only owned objects and
+	// delete the exact object we checked, using Kubernetes preconditions.
+	var deleteErr error
+	switch kind {
+	case "Job", "CronJob", "TestRun", "K6", "":
+	default:
+		s.writeError(w, 400, "unsupported test resource kind")
+		return
+	}
+	stopped := false
+	if kind == "Job" || kind == "" {
+		jobs := client.Clientset.BatchV1().Jobs(namespace)
+		item, err := jobs.Get(ctx, name, metav1.GetOptions{})
+		if err == nil && (managedResource(item) || isOwnedCronJobRun(ctx, client, item)) {
+			record := jobExecution(s.historyTarget(id, namespace), item, time.Now())
+			s.recordExecution(record)
+			deleteErr = jobs.Delete(ctx, name, ownedResourceOptions(item))
+			if deleteErr == nil {
+				s.recordStoppedExecution(record)
+			}
+			stopped = true
+		} else if err != nil && !apierrors.IsNotFound(err) {
+			deleteErr, stopped = err, true
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"success":true}`))
-		return
-	case "Job":
-		if err := client.Clientset.BatchV1().Jobs(namespace).Delete(r.Context(), name, metav1.DeleteOptions{}); err != nil {
-			http.Error(w, fmt.Sprintf(`{"error":"%v"}`, err), http.StatusInternalServerError)
-			return
+	}
+	if !stopped && (kind == "CronJob" || kind == "") {
+		cronJobs := client.Clientset.BatchV1().CronJobs(namespace)
+		item, err := cronJobs.Get(ctx, name, metav1.GetOptions{})
+		if err == nil && managedResource(item) {
+			deleteErr = cronJobs.Delete(ctx, name, ownedResourceOptions(item))
+			stopped = true
+		} else if err != nil && !apierrors.IsNotFound(err) {
+			deleteErr, stopped = err, true
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"success":true}`))
+	}
+	if !stopped && (kind == "TestRun" || kind == "K6" || kind == "") && client.DynamicClient != nil {
+		item, err := client.GetK6CustomResource(ctx, namespace, name)
+		if err == nil && managedResource(item) && (kind == "" || kind == item.GetKind() || (kind == "TestRun" && item.GetKind() == "K6")) {
+			ref := k8s.GetK6TestRunGVR()
+			if item.GetKind() == "K6" {
+				ref = k8s.GetK6GVR()
+			}
+			record := testRunExecution(s.historyTarget(id, namespace), item, time.Now())
+			s.recordExecution(record)
+			deleteErr = client.DynamicClient.Resource(ref).Namespace(namespace).Delete(ctx, name, ownedResourceOptions(item))
+			if deleteErr == nil {
+				s.recordStoppedExecution(record)
+			}
+			stopped = true
+		} else if err != nil && !apierrors.IsNotFound(err) {
+			deleteErr, stopped = err, true
+		}
+	}
+	if !stopped || deleteErr != nil {
+		ownedResourceError(w, deleteErr)
 		return
 	}
-
-	// Try deleting as a Job
-	jobErr := client.Clientset.BatchV1().Jobs(namespace).Delete(r.Context(), name, metav1.DeleteOptions{})
-	if jobErr == nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"success":true}`))
-		return
-	}
-
-	// Try deleting as a CronJob
-	cjErr := client.Clientset.BatchV1().CronJobs(namespace).Delete(r.Context(), name, metav1.DeleteOptions{})
-	if cjErr == nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"success":true}`))
-		return
-	}
-
-	err = client.DeleteK6CustomResource(r.Context(), namespace, name)
-	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"%v"}`, err), http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(`{"success":true}`))
+	writeJSON(w, map[string]bool{"success": true})
 }
 
 func (s *Server) mapJobToUI(job *batchv1.Job) map[string]interface{} {
@@ -966,7 +873,6 @@ func (s *Server) mapJobToUI(job *batchv1.Job) map[string]interface{} {
 	image := ""
 	cpuLimit := ""
 	memLimit := ""
-	var envList []map[string]string
 	if len(job.Spec.Template.Spec.Containers) > 0 {
 		container := job.Spec.Template.Spec.Containers[0]
 		image = container.Image
@@ -976,20 +882,6 @@ func (s *Server) mapJobToUI(job *batchv1.Job) map[string]interface{} {
 		if memQty, ok := container.Resources.Limits[corev1.ResourceMemory]; ok {
 			memLimit = memQty.String()
 		}
-		if len(container.Env) > 0 {
-			for _, envVar := range container.Env {
-				envList = append(envList, map[string]string{
-					"key":   envVar.Name,
-					"value": envVar.Value,
-				})
-			}
-		}
-	}
-
-	argsText := ""
-	if len(job.Spec.Template.Spec.Containers) > 0 && len(job.Spec.Template.Spec.Containers[0].Args) > 2 {
-		args := job.Spec.Template.Spec.Containers[0].Args
-		argsText = strings.Join(args[2:], " ")
 	}
 
 	stage := "running"
@@ -1014,9 +906,6 @@ func (s *Server) mapJobToUI(job *batchv1.Job) map[string]interface{} {
 			"limits": limits,
 		}
 	}
-	if len(envList) > 0 {
-		runnerSpec["env"] = envList
-	}
 
 	return map[string]interface{}{
 		"kind": "Job",
@@ -1033,8 +922,7 @@ func (s *Server) mapJobToUI(job *batchv1.Job) map[string]interface{} {
 					"file": cmFile,
 				},
 			},
-			"runner":    runnerSpec,
-			"arguments": argsText,
+			"runner": runnerSpec,
 		},
 		"status": map[string]interface{}{
 			"stage": stage,
@@ -1068,7 +956,6 @@ func (s *Server) mapCronJobToUI(cj *batchv1.CronJob) map[string]interface{} {
 	image := ""
 	cpuLimit := ""
 	memLimit := ""
-	var envList []map[string]string
 	if len(cj.Spec.JobTemplate.Spec.Template.Spec.Containers) > 0 {
 		container := cj.Spec.JobTemplate.Spec.Template.Spec.Containers[0]
 		image = container.Image
@@ -1078,20 +965,6 @@ func (s *Server) mapCronJobToUI(cj *batchv1.CronJob) map[string]interface{} {
 		if memQty, ok := container.Resources.Limits[corev1.ResourceMemory]; ok {
 			memLimit = memQty.String()
 		}
-		if len(container.Env) > 0 {
-			for _, envVar := range container.Env {
-				envList = append(envList, map[string]string{
-					"key":   envVar.Name,
-					"value": envVar.Value,
-				})
-			}
-		}
-	}
-
-	argsText := ""
-	if len(cj.Spec.JobTemplate.Spec.Template.Spec.Containers) > 0 && len(cj.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Args) > 2 {
-		args := cj.Spec.JobTemplate.Spec.Template.Spec.Containers[0].Args
-		argsText = strings.Join(args[2:], " ")
 	}
 
 	runnerSpec := map[string]interface{}{
@@ -1108,9 +981,6 @@ func (s *Server) mapCronJobToUI(cj *batchv1.CronJob) map[string]interface{} {
 		runnerSpec["resources"] = map[string]interface{}{
 			"limits": limits,
 		}
-	}
-	if len(envList) > 0 {
-		runnerSpec["env"] = envList
 	}
 
 	suspended := cj.Spec.Suspend != nil && *cj.Spec.Suspend
@@ -1135,8 +1005,7 @@ func (s *Server) mapCronJobToUI(cj *batchv1.CronJob) map[string]interface{} {
 					"file": cmFile,
 				},
 			},
-			"runner":    runnerSpec,
-			"arguments": argsText,
+			"runner": runnerSpec,
 		},
 		"status": map[string]interface{}{
 			"stage":     stage,
@@ -1167,8 +1036,8 @@ func (s *Server) handleGetConfigMap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cm, err := client.Clientset.CoreV1().ConfigMaps(namespace).Get(r.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"failed to get ConfigMap: %v"}`, err), http.StatusInternalServerError)
+	if err != nil || !managedResource(cm) {
+		ownedResourceError(w, err)
 		return
 	}
 
@@ -1209,8 +1078,8 @@ func (s *Server) handleUpdateConfigMap(w http.ResponseWriter, r *http.Request) {
 
 	cmClient := client.Clientset.CoreV1().ConfigMaps(namespace)
 	cm, err := cmClient.Get(r.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"failed to find ConfigMap: %v"}`, err), http.StatusInternalServerError)
+	if err != nil || !managedResource(cm) {
+		ownedResourceError(w, err)
 		return
 	}
 
@@ -1265,7 +1134,7 @@ func (s *Server) handleListConfigMaps(w http.ResponseWriter, r *http.Request) {
 
 	cms := &corev1.ConfigMapList{}
 	for _, ns := range namespaces {
-		items, err := client.Clientset.CoreV1().ConfigMaps(ns).List(r.Context(), metav1.ListOptions{LabelSelector: "k6s=enabled"})
+		items, err := client.Clientset.CoreV1().ConfigMaps(ns).List(r.Context(), metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedByStratos})
 		if err != nil {
 			s.writeError(w, 502, "failed to list ConfigMaps")
 			return
@@ -1310,9 +1179,14 @@ func (s *Server) handleDeleteConfigMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = client.Clientset.CoreV1().ConfigMaps(namespace).Delete(r.Context(), name, metav1.DeleteOptions{})
-	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"failed to delete ConfigMap: %v"}`, err), http.StatusInternalServerError)
+	maps := client.Clientset.CoreV1().ConfigMaps(namespace)
+	cm, err := maps.Get(r.Context(), name, metav1.GetOptions{})
+	if err != nil || !managedResource(cm) {
+		ownedResourceError(w, err)
+		return
+	}
+	if err := maps.Delete(r.Context(), name, ownedResourceOptions(cm)); err != nil {
+		ownedResourceError(w, err)
 		return
 	}
 
@@ -1358,9 +1232,7 @@ func (s *Server) handleCreateConfigMap(w http.ResponseWriter, r *http.Request) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      body.Name,
 			Namespace: namespace,
-			Labels: map[string]string{
-				"k6s": "enabled",
-			},
+			Labels:    managedLabels(),
 		},
 		Data: map[string]string{
 			body.FileName: body.ScriptContent,
@@ -1700,7 +1572,7 @@ func (s *Server) handleListServiceAccounts(w http.ResponseWriter, r *http.Reques
 
 	accounts := []string{}
 	if isMock {
-		accounts = []string{"default", "k6-runner"}
+		accounts = []string{defaultRunnerAccount}
 	} else {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
@@ -1710,7 +1582,9 @@ func (s *Server) handleListServiceAccounts(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		for _, account := range list.Items {
-			accounts = append(accounts, account.Name)
+			if _, err := runnerPermission(id, namespace, account.Name); err == nil {
+				accounts = append(accounts, account.Name)
+			}
 		}
 	}
 	sort.Strings(accounts)
@@ -1864,6 +1738,9 @@ func (s *Server) handleGetActiveTests(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				for _, item := range items {
+					if !managedResource(&item) {
+						continue
+					}
 					statusObj, found, _ := unstructured.NestedMap(item.Object, "status")
 					if !found {
 						continue
@@ -1883,14 +1760,6 @@ func (s *Server) handleGetActiveTests(w http.ResponseWriter, r *http.Request) {
 		"first_active": firstActiveName,
 	})
 }
-
-// Run Defaults: global defaults for output arguments, image, and env vars.
-// Keys stored in the settings table:
-//   run_default_output_args  (string, the --out ... argument line)
-//   run_default_use_output   (bool string "true"/"false")
-//   run_default_use_image    (bool string "true"/"false")
-//   run_default_image_url    (string)
-//   run_default_env_vars     (JSON array of { key, value })
 
 func (s *Server) handleRelaunchCRD(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -1912,13 +1781,52 @@ func (s *Server) handleRelaunchCRD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	oldObj, err := client.GetK6CustomResource(r.Context(), namespace, name)
-	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"failed to fetch existing CRD: %v"}`, err), http.StatusInternalServerError)
+	kind := r.URL.Query().Get("kind")
+	if kind == "Job" || kind == "CronJob" {
+		s.relaunchBatch(w, r, client, id, namespace, name, kind)
 		return
 	}
-
-	spec, _ := oldObj.Object["spec"].(map[string]interface{})
+	if kind != "" && kind != "TestRun" {
+		s.writeError(w, 400, "unsupported test resource kind")
+		return
+	}
+	oldObj, err := client.GetK6CustomResource(r.Context(), namespace, name)
+	if err != nil || !managedResource(oldObj) {
+		ownedResourceError(w, err)
+		return
+	}
+	spec, _ := oldObj.Object["spec"].(map[string]any)
+	runner, _ := spec["runner"].(map[string]any)
+	cluster := s.storedCluster(id)
+	account, _ := runner["serviceAccountName"].(string)
+	grant, err := runnerPermission(id, namespace, account)
+	if err != nil || cluster == nil {
+		s.writeError(w, 412, "stored runner account is no longer approved")
+		return
+	}
+	image, _ := runner["image"].(string)
+	image, err = approvedRunnerImage(cluster, grant, image)
+	if err != nil {
+		s.writeError(w, 412, err.Error())
+		return
+	}
+	env, err := decodeRunnerEnvironment(runner["env"])
+	if err != nil || approveRunnerEnvironment(grant, env) != nil || spec["initializer"] != nil ||
+		runner["envFrom"] != nil || runner["initContainers"] != nil {
+		s.writeError(w, 412, "relaunch this test from the wizard so its current settings can be verified")
+		return
+	}
+	args, _ := spec["arguments"].(string)
+	if spec["args"] != nil || checkOutputArguments(args) != nil {
+		s.writeError(w, 412, "stored test output is no longer approved")
+		return
+	}
+	if runner == nil {
+		runner = map[string]any{}
+		spec["runner"] = runner
+	}
+	runner["image"], runner["serviceAccountName"] = image, grant.ServiceAccount
+	secureTestRunSpec(spec, grant)
 	subject, err := s.workloadSubject(r.Context(), id, namespace, workloadRequest{Name: name, Spec: spec}, r.Header.Get("X-User-Name"))
 	if err != nil {
 		s.writeError(w, 400, err.Error())
@@ -1930,6 +1838,7 @@ func (s *Server) handleRelaunchCRD(w http.ResponseWriter, r *http.Request) {
 	}
 	baseName := stripTestRunDateSuffix(oldObj.GetName())
 	resourceName, displayName := buildTestRunNames(baseName, time.Now().UTC())
+	setTestRunMetricID(spec, resourceName)
 	annotations := oldObj.GetAnnotations()
 	if annotations == nil {
 		annotations = map[string]string{}
@@ -1948,6 +1857,8 @@ func (s *Server) handleRelaunchCRD(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	if labels := oldObj.GetLabels(); labels != nil {
+		delete(labels, "k6s-schedule-id")
+		delete(labels, "k6s-run-source")
 		newObj.SetLabels(labels)
 	}
 	if spec, ok := oldObj.Object["spec"]; ok {
@@ -1961,7 +1872,8 @@ func (s *Server) handleRelaunchCRD(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(created.Object)
+	s.recordExecution(testRunExecution(s.historyTarget(id, namespace), created, time.Now()))
+	json.NewEncoder(w).Encode(visibleTestRun(created))
 }
 
 func (s *Server) handleListPods(w http.ResponseWriter, r *http.Request) {
@@ -2006,6 +1918,9 @@ func (s *Server) handleListPods(w http.ResponseWriter, r *http.Request) {
 
 	pods := []map[string]interface{}{}
 	for _, pod := range podList.Items {
+		if pod.Labels["stratos.io/chaos-target"] != "true" && !ownedRunnerPod(r.Context(), client, &pod) {
+			continue
+		}
 		seenPorts := map[int32]bool{}
 		ports := []int32{}
 		for _, c := range pod.Spec.Containers {
@@ -2046,6 +1961,12 @@ func (s *Server) handleGetPodLogs(w http.ResponseWriter, r *http.Request) {
 	if isMock {
 		w.Header().Set("Content-Type", "text/plain")
 		w.Write([]byte("Mock Log Line 1\nMock Log Line 2\nMock Log Line 3\n"))
+		return
+	}
+
+	pod, err := client.Clientset.CoreV1().Pods(namespace).Get(r.Context(), podName, metav1.GetOptions{})
+	if err != nil || !ownedRunnerPod(r.Context(), client, pod) {
+		ownedResourceError(w, err)
 		return
 	}
 
@@ -2285,6 +2206,11 @@ func (s *Server) handleGetPodMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	pod, err := client.Clientset.CoreV1().Pods(namespace).Get(r.Context(), podName, metav1.GetOptions{})
+	if err != nil || !ownedRunnerPod(r.Context(), client, pod) {
+		ownedResourceError(w, err)
+		return
+	}
 	metrics, err := client.GetPodMetrics(namespace, podName)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
