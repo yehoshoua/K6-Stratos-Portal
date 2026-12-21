@@ -1,3 +1,19 @@
 .next/*
 
 /backend/bin/
+
+# Compiled Go binaries
+/backend/api
+/backend/main
+/backend/server_bin
+/backend/stratos-portal
+/backend/stratum-portal
+/backend/tmp_build
+
+# Local data
+*.db
+*.db-shm
+*.db-wal
+
+# Editor / local history
+.history/
